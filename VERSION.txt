@@ -1,0 +1,13 @@
+PAZO BAION GPS
+Beta v9.8.8 · Premium vitícola ornamental
+Fecha: 24/11/2026
+Base: Beta v9.8.7
+
+CAMBIO
+- Compatibilidad con coordenadas consecutivas duplicadas en los contornos de parcelas.
+- La validación omite esos duplicados sin modificar los datos importados.
+- Se mantienen las claves de almacenamiento y los controles geométricos restantes.
+
+PENDIENTE
+- Prueba de carga y uso táctil en Safari de iPhone.
+- Decidir alternativa al acceso directo a una carpeta de Archivos, no disponible en Safari.

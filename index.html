@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#163d29" />
+  <title>Pazo Baion GPS</title>
+
+  <!-- Leaflet JS se carga desde CDN; el CSS crítico de Leaflet está integrado localmente en styles.css para evitar fallos de visualización en iPhone. -->
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="manifest" href="./manifest.json" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- Pantalla de carga -->
+    <section id="screen-splash" class="screen active splash-screen" aria-label="Pazo Baion GPS, pantalla de inicio">
+      <div class="splash-identity">
+        <div class="splash-monogram" aria-hidden="true">B<span class="splash-vine">❧</span></div>
+        <div class="splash-name">PAZO BAION</div>
+        <div class="splash-divider" aria-hidden="true"><span></span>●<span></span></div>
+        <div class="splash-subtitle">Control GPS de viñedos</div>
+        <div class="splash-version">Beta v9.8.8</div>
+      </div>
+      <div class="splash-landscape" role="img" aria-label="Vista ornamental de un viñedo"></div>
+    </section>
+
+    <!-- Carga local de capas -->
+    <section id="screen-map-load" class="screen">
+      <header class="topbar">
+        <div class="brand-mark">B</div>
+        <div>
+          <div class="brand-title">Pazo Baion GPS</div>
+          <div class="brand-subtitle">Carga local protegida</div>
+        </div>
+      </header>
+
+      <main class="panel">
+        <h1>Cargar capas del mapa</h1>
+        <div class="status-card muted terminal-operator">
+          <div><strong>Operario del terminal</strong><span id="terminalOperatorName" aria-live="polite">Por configurar</span></div>
+          <button id="changeTerminalOperator" class="btn ghost" type="button">Configurar</button>
+        </div>
+        <div id="activeMapSummary" class="status-card muted" role="status">Selecciona un conjunto para abrir el mapa.</div>
+        <button id="continueAfterMap" class="btn primary full" disabled>Continuar al mapa</button>
+
+        <details id="mapManagement" class="saved-sets-panel">
+          <summary><span class="saved-sets-button-label">Cambiar o importar conjunto</span><span class="saved-sets-button-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="map-management-content">
+            <p class="lead">Importa las parcelas de SW Maps. Puedes añadir el archivo de incidencias si lo tienes.</p>
+            <div class="privacy-entry"><span><strong>Privacidad de los datos</strong><small>Información disponible bajo consulta.</small></span><button id="openPrivacy" class="btn ghost privacy-action" type="button">Consultar</button></div>
+
+            <div class="layer-load-grid">
+              <label class="file-box">
+                <input id="parcelGeojsonInput" type="file" accept=".geojson,application/geo+json,application/json" />
+                <span class="file-action-icon" aria-hidden="true">＋</span><span><strong>1 · Elegir archivo de PARCELAS</strong><small>Pulsa aquí para seleccionar PARCELAS.geojson</small></span><span class="file-action-chevron" aria-hidden="true">›</span>
+              </label>
+              <div id="mapLoadStatus" class="status-card muted">Parcelas: no cargadas.</div>
+
+              <label class="file-box secondary-file">
+                <input id="incidentGeojsonInput" type="file" accept=".geojson,application/geo+json,application/json" />
+                <span class="file-action-icon" aria-hidden="true">＋</span><span><strong>2 · Elegir archivo de INCIDENCIAS</strong><small>Pulsa aquí para seleccionar INCIDENCIAS_.geojson</small></span><span class="file-action-chevron" aria-hidden="true">›</span>
+              </label>
+              <div id="incidentLayerStatus" class="status-card muted">Incidencias: no cargadas. Puede estar vacía.</div>
+              <button id="exportIncidentsGeoJSON" class="btn ghost full" type="button">Exportar incidencias registradas (GeoJSON)</button>
+            </div>
+
+            <div id="parcelListPreview" class="parcel-preview hidden"></div>
+
+            <div class="layer-set-save">
+              <label for="layerSetName">Nombre para guardar este conjunto de capas</label>
+              <div class="layer-set-save-row"><input id="layerSetName" maxlength="70" autocomplete="off" placeholder="Ej.: Pazo Baion" /><button id="saveLayerSet" class="btn ghost" type="button">Guardar conjunto</button></div>
+              <small id="activeLayerSetInfo" class="layer-set-hint">Sin conjunto guardado seleccionado.</small>
+            </div>
+            <details id="savedSetsDetails" class="saved-sets-panel">
+              <summary aria-label="Abrir o cerrar los conjuntos guardados">
+                <span class="saved-sets-button-icon" aria-hidden="true">▤</span>
+                <span class="saved-sets-button-label">Consultar / cambiar conjuntos guardados <span id="savedSetCount"></span><small>Pulse para mostrar u ocultar la lista</small></span>
+                <span class="saved-sets-button-chevron" aria-hidden="true">⌄</span>
+              </summary>
+              <label for="savedLayerSetSelect">Conjunto de parcelas que deseas cargar</label>
+              <select id="savedLayerSetSelect" aria-label="Elegir conjunto guardado"></select>
+              <div class="button-row"><button id="loadLayerSet" class="btn ghost" type="button">Cargar seleccionado</button><button id="deleteLayerSet" class="btn danger outline" type="button">Eliminar</button></div>
+              <small>Los conjuntos se guardan por separado en este dispositivo. Las parcelas y las incidencias de cada conjunto se cargan juntas.</small>
+            </details>
+          </div>
+        </details>
+        <button id="openHistoryFromMap" class="btn ghost full v96-history-access" type="button"><span class="inline-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/><path d="M12 8v5l3 2"/></svg></span><span>Ver historial de trabajos</span></button>
+      </main>
+    </section>
+
+    <div id="terminalOperatorModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="terminalOperatorTitle">
+      <form id="terminalOperatorForm" class="modal-card terminal-operator-dialog">
+        <h2 id="terminalOperatorTitle">Operario del terminal</h2>
+        <label for="terminalOperatorInput">Nombre del operario</label>
+        <input id="terminalOperatorInput" name="operator" type="text" maxlength="100" autocomplete="name" autocapitalize="words" required />
+        <div class="button-row">
+          <button id="cancelTerminalOperator" class="btn ghost" type="button">Cancelar</button>
+          <button class="btn primary" type="submit">Guardar</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Información consultable, no ocupa el menú de carga -->
+    <div id="privacyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="privacyTitle">
+      <div class="modal-card privacy-modal-card">
+        <h2 id="privacyTitle">Privacidad de los datos</h2>
+        <p>Las capas GeoJSON, los registros de trabajo, las rutas y las incidencias se guardan localmente en este dispositivo. La aplicación no los sube a GitHub.</p>
+        <p>Los mapas satelitales requieren conexión a internet y pueden enviar al proveedor de cartografía datos relacionados con la zona visualizada. Las consultas automáticas de viento (Open-Meteo) envían coordenadas de la consulta meteorológica. No equivalen a mediciones directas de viento en la parcela.</p>
+        <p>Los conjuntos guardados permanecen en el almacenamiento de este navegador: pueden perderse si se borran los datos del sitio. Conserva copias de tus archivos originales y de los informes importantes.</p>
+        <button id="closePrivacy" class="btn primary full" type="button">Volver a cargar capas</button>
+      </div>
+    </div>
+
+    <!-- Ventana ornamental de cambio de jornada: sustituye el confirm del navegador -->
+    <div id="previousDayModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="previousDayTitle">
+      <div class="modal-card previous-day-card">
+        <div class="previous-day-title-line"><h2 id="previousDayTitle">Jornada anterior detectada</h2><button id="previousDayHelp" class="day-help-button" type="button" aria-label="¿Qué significa este aviso?" title="Ayuda sobre la jornada">?</button></div>
+        <p id="previousDayMessage">Puedes mantener la configuración de maquinaria o revisarla antes de empezar.</p>
+        <button id="reusePreviousDay" class="btn primary full" type="button">Usar configuración anterior</button>
+        <button id="modifyPreviousDay" class="btn ghost full" type="button">Modificar configuración</button>
+        <button id="closePreviousDay" class="btn ghost full previous-day-close" type="button">Volver a tipos de trabajo</button>
+      </div>
+    </div>
+    <div id="previousDayHelpModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="previousDayHelpTitle">
+      <div class="modal-card previous-day-card previous-day-help-card">
+        <h2 id="previousDayHelpTitle">¿Por qué aparece este aviso?</h2>
+        <p>Cuando cambia la fecha, Pazo Baion GPS comprueba si hay una configuración guardada del día anterior.</p>
+        <p><strong>Usar configuración anterior:</strong> reutiliza el tractor y el atomizador, establece la fecha de hoy y deja vacías las observaciones de la nueva jornada.</p>
+        <p><strong>Modificar configuración:</strong> abre la pantalla de jornada para revisar esos datos y comenzar el día.</p>
+        <p><strong>Los registros anteriores no se suman:</strong> tiempos, recorridos, paradas e incidencias conservan sus fechas y no pasan a la jornada nueva.</p>
+        <button id="backFromPreviousDayHelp" class="btn primary full" type="button">Volver al aviso</button>
+      </div>
+    </div>
+
+    <!-- Configuración de jornada -->
+    <section id="screen-day-config" class="screen">
+      <header class="topbar">
+        <button id="backFromDayConfig" class="back-btn" type="button" aria-label="Volver a la pantalla anterior"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Configuración de jornada</div>
+          <div class="brand-subtitle">Datos activos del día</div>
+        </div>
+      </header>
+
+      <main class="panel day-config-panel">
+        <div class="day-date-card" aria-label="Fecha de la jornada">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg>
+          <div><span>FECHA DE JORNADA</span><strong id="dayDateLabel">Fecha de hoy</strong></div>
+        </div>
+        <div class="day-date-card" aria-label="Operario del terminal">
+          <div><span>OPERARIO</span><strong id="dayOperatorName">Por configurar</strong></div>
+        </div>
+        <div class="day-config-group">
+          <label for="tractorSelect">TRACTOR</label>
+          <div class="select-edit manage-list-row">
+            <select id="tractorSelect"></select>
+            <button class="mini-btn add-btn" data-add-list="tractors">Añadir</button>
+            <button class="mini-btn tool-btn" data-edit-list="tractors">Editar</button>
+            <button class="mini-btn tool-btn danger-tool" data-delete-list="tractors">Eliminar</button>
+          </div>
+        </div>
+        <div class="day-config-group">
+          <label for="sprayerSelect">ATOMIZADOR / CISTERNA</label>
+          <div class="select-edit manage-list-row">
+            <select id="sprayerSelect"></select>
+            <button class="mini-btn add-btn" data-add-list="sprayers">Añadir</button>
+            <button class="mini-btn tool-btn" data-edit-list="sprayers">Editar</button>
+            <button class="mini-btn tool-btn danger-tool" data-delete-list="sprayers">Eliminar</button>
+          </div>
+        </div>
+        <div class="day-config-group day-notes-group">
+          <label for="dayNotes">OBSERVACIONES DE JORNADA</label>
+          <textarea id="dayNotes" rows="3" placeholder="Opcional"></textarea>
+        </div>
+        <button id="saveDayConfig" class="btn primary full"><span class="inline-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h12l2 2v12H5z"/><path d="M8 5v6h8V5"/><path d="M9 19h6"/></svg></span><span>Comenzar jornada</span></button>
+      </main>
+    </section>
+
+    <!-- Selección de parcela -->
+    <section id="screen-parcel-select" class="screen">
+      <header class="topbar">
+        <button id="backFromParcelSelect" class="back-btn" type="button" aria-label="Volver a la pantalla anterior"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Seleccionar parcelas</div>
+          <div class="brand-subtitle">Toca una o varias parcelas en el mapa</div>
+        </div>
+      </header>
+
+      <div class="map-wrap">
+        <div id="mapAll" class="map"></div>
+        <div class="map-tools">
+          <button id="fitAllParcels" class="round-btn" title="Ver todas"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M15 4h5v5"/><path d="M20 15v5h-5"/><path d="M9 20H4v-5"/></svg></button>
+          <button id="changeMapFile" class="round-btn" title="Cambiar mapa"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5"/><path d="M8 9l4-4 4 4"/><path d="M5 19h14"/></svg></button>
+        </div>
+      </div>
+      <footer class="fixed-footer">
+        <div id="parcelSelectInfo" class="footer-info" aria-live="polite">Selecciona una o varias parcelas.</div>
+        <button id="confirmParcelSelection" class="btn primary full" type="button" disabled>Elegir tipo de trabajo</button>
+      </footer>
+    </section>
+
+    <!-- Parcela seleccionada -->
+    <section id="screen-parcel-detail" class="screen">
+      <header class="topbar">
+        <button class="back-btn" data-go="screen-parcel-select"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Parcela seleccionada</div>
+          <div id="selectedParcelName" class="brand-subtitle">—</div>
+        </div>
+      </header>
+
+      <div class="map-wrap small">
+        <div id="mapParcel" class="map"></div>
+      </div>
+
+      <main class="action-grid">
+        <button id="startWorkFlow" class="action-card primary-card">
+          <span class="icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18c4-7 8-9 12-12"/><path d="M10 8l3-3 3 3"/><path d="M10 19l-4-1 1-4"/></svg></span>
+          <span>Trabajar en parcela</span>
+          <small>Registrar recorrido GPS</small>
+        </button>
+        <button id="openIncidentFromParcel" class="action-card light-card">
+          <span class="icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l8 14H4z"/><path d="M12 10v4"/><circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/></svg></span>
+          <span>Señalizar incidencia</span>
+          <small>Guardar punto, tipo y foto</small>
+        </button>
+      </main>
+    </section>
+
+    <!-- Tipo de trabajo -->
+    <section id="screen-work-type" class="screen">
+      <header class="topbar">
+        <button id="backFromWorkType" class="back-btn" type="button" aria-label="Volver al mapa de parcelas"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Tipo de trabajo</div>
+          <div class="brand-subtitle">Selecciona la labor</div>
+        </div>
+      </header>
+
+      <main class="panel">
+        <h1 id="workTypeParcel">Parcela</h1>
+        <label id="workParcelChoice" class="v982-parcel-choice hidden">Parcela que vas a trabajar ahora
+          <select id="workParcelSelect"></select>
+        </label>
+        <button id="resumeParcelWork" class="btn warning full hidden" type="button">
+          <span id="resumeParcelWorkTitle"></span>
+          <small id="resumeParcelWorkDetail"></small>
+        </button>
+        <button id="repeatWorkType" class="btn primary full hidden" type="button"></button>
+        <div class="work-type-grid">
+          <button class="choice-btn work-type-card" data-work-type="Aplicación de fitosanitarios">
+            <span class="choice-icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9h8v10H6z"/><path d="M14 11h2a2 2 0 0 0 2-2V7h-2"/><path d="M9 9V6h2"/><path d="M18 13h2"/></svg></span>
+            <span class="choice-copy"><strong>Aplicación de fitosanitarios</strong><small>Registro GPS del tratamiento y recargas</small></span>
+          </button>
+          <button class="choice-btn work-type-card" data-work-type="Desbroce">
+            <span class="choice-icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="17" r="2.5"/><circle cx="7" cy="7" r="2.5"/><path d="M20 5l-8.5 6.5"/><path d="M20 19l-8.5-6.5"/></svg></span>
+            <span class="choice-copy"><strong>Desbroce</strong><small>Seguimiento de la labor realizada en parcela</small></span>
+          </button>
+          <button class="choice-btn work-type-card" data-work-type="Poda">
+            <span class="choice-icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17c3-7 7-9 12-10M9 14c-3 0-5-2-5-5 4 0 6 2 6 4M13 11c0-3 2-5 5-6 0 4-2 6-4 7"/></svg></span>
+            <span class="choice-copy"><strong>Poda</strong><small>Marcar los tramos podados al finalizar</small></span>
+          </button>
+          <button class="choice-btn work-type-card" data-work-type="Otro">
+            <span class="choice-icon ui-circle"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l4 4"/><path d="M7 17l8-8"/><path d="M6 14l4 4"/><path d="M17 7l2-2"/><path d="M5 19l2-2"/></svg></span>
+            <span class="choice-copy"><strong>Otro</strong><small>Registrar cualquier otro trabajo de jornada</small></span>
+          </button>
+        </div>
+        <div class="v982-work-links">
+          <button id="openParcelHistory" class="btn ghost full" type="button">Historial de la parcela</button>
+          <button id="viewSelectedParcel" class="btn ghost full" type="button">Ver parcela e incidencias</button>
+        </div>
+      </main>
+    </section>
+
+    <!-- Numeración de tratamiento fitosanitario -->
+    <section id="screen-treatment-setup" class="screen">
+      <header class="topbar">
+        <button id="backFromTreatmentSetup" class="back-btn" type="button" aria-label="Volver a tipo de trabajo">‹</button>
+        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.8.8</div></div>
+      </header>
+      <main class="panel treatment-panel">
+        <h1>Identificar tratamiento</h1>
+        <p class="lead">Cada tratamiento tiene su número de campaña. Puedes realizarlo en varias parcelas y jornadas, conservando el recorrido individual de cada una.</p>
+        <label for="treatmentCampaign">CAMPAÑA</label>
+        <input id="treatmentCampaign" type="number" min="2020" max="2100" step="1" inputmode="numeric" />
+        <div class="treatment-mode-grid">
+          <label class="treatment-choice"><input type="radio" name="treatmentMode" value="new" checked /> <span><strong>Tratamiento nuevo</strong><small>Asignar el siguiente número libre de esta campaña</small></span></label>
+          <label class="treatment-choice"><input type="radio" name="treatmentMode" value="existing" /> <span><strong>Añadir otra parcela o jornada</strong><small>Vincular este trabajo a un tratamiento ya registrado</small></span></label>
+        </div>
+        <div id="existingTreatmentArea" class="hidden treatment-existing">
+          <label for="existingTreatmentSelect">TRATAMIENTO EXISTENTE</label>
+          <select id="existingTreatmentSelect"></select>
+        </div>
+        <div id="treatmentSetupInfo" class="status-card muted">Se asignará un número al iniciar el trabajo.</div>
+        <button id="confirmTreatmentSetup" class="btn primary full" type="button">Continuar a calibración GPS</button>
+        <button id="cancelTreatmentSetup" class="btn ghost full" type="button">Volver a tipos de trabajo</button>
+      </main>
+    </section>
+
+    <!-- Calibración GPS -->
+    <section id="screen-gps-calibration" class="screen">
+      <header class="topbar">
+        <button class="back-btn" data-go="screen-work-type"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Calibración GPS</div>
+          <div class="brand-subtitle">Comprobación previa</div>
+        </div>
+      </header>
+
+      <main class="panel gps-panel">
+        <div class="gps-dial" id="gpsQualityDial">
+          <div id="gpsAccuracyValue">—</div>
+          <small>precisión actual</small>
+        </div>
+        <div id="gpsQualityText" class="status-card muted">Pulsa iniciar comprobación.</div>
+
+        <div class="gps-stats">
+          <div><span>Muestras</span><strong id="gpsSamples">0</strong></div>
+          <div><span>Mejor</span><strong id="gpsBest">—</strong></div>
+          <div><span>Media</span><strong id="gpsAvg">—</strong></div>
+        </div>
+
+        <button id="runGpsCalibration" class="btn primary full">Iniciar comprobación GPS</button>
+        <button id="startAfterCalibration" class="btn primary full" disabled>Iniciar trabajo</button>
+        <button id="forceStartWork" class="btn warning full hidden">Comenzar de todos modos</button>
+      </main>
+    </section>
+
+    <!-- Registro de trabajo -->
+    <section id="screen-work" class="screen">
+      <header class="topbar work-topbar">
+        <button id="backFromWork" class="back-btn"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div class="work-title-block">
+          <div class="brand-title">Registro de trabajo</div>
+          <div id="workHeader" class="brand-subtitle">—</div>
+          <div id="workOperatorName" class="brand-subtitle work-operator-name hidden" aria-label="Operario del trabajo"></div>
+        </div>
+      </header>
+
+      <main class="work-shell">
+        <div class="work-stats-grid work-stats-primary">
+          <div class="metric-card">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 13l4-5"/><path d="M8 18h8"/></svg></span>
+            <div><small>Velocidad GPS</small><strong><span id="liveSpeed">0,0</span> km/h</strong></div>
+          </div>
+          <div class="metric-card">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 13V9"/><path d="M12 13l3 2"/><path d="M9 3h6"/></svg></span>
+            <div><small>Tramo/parada</small><strong id="partialTime">00:00</strong></div>
+          </div>
+          <div class="metric-card">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg></span>
+            <div><small>Total</small><strong id="totalTime">00:00</strong></div>
+          </div>
+          <div class="metric-card">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="17" r="2"/><circle cx="17" cy="7" r="2"/><path d="M9 17h3a4 4 0 0 0 4-4V9"/></svg></span>
+            <div><small>Distancia</small><strong><span id="distanceKm">0,00</span> km</strong></div>
+          </div>
+        </div>
+
+        <div class="work-stats-grid work-stats-secondary">
+          <div class="metric-card compact">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
+            <div><small>GPS</small><strong id="liveAccuracy">—</strong></div>
+          </div>
+          <div class="metric-card compact wide state-card">
+            <span id="workStateIcon" class="metric-icon state-icon">○</span>
+            <div><small>Estado</small><strong id="workStateLabel">Preparado</strong></div>
+          </div>
+          <div class="metric-card compact">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c2.6 3.5 5 6.1 5 9a5 5 0 1 1-10 0c0-2.9 2.4-5.5 5-9z"/></svg></span>
+            <div><small>Recargas</small><strong id="refillCount">0</strong></div>
+          </div>
+          <button id="windReadingBtn" type="button" class="metric-card compact wind-card">
+            <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9a3 3 0 1 0-3-3"/><path d="M4 13h13a3 3 0 1 1-3 3"/><path d="M4 18h6"/></svg></span>
+            <div><small>Viento</small><strong id="windSpeedValue">—</strong></div>
+          </button>
+        </div>
+
+        <div class="map-wrap work-map clean-map">
+          <div id="mapWork" class="map"></div>
+          <div id="pruningWorkLocationStatus" class="pruning-location-status hidden" role="status"></div>
+          <div class="map-tools work-map-tools">
+            <button id="centerTractor" class="round-btn" title="Centrar posición"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M15 4h5v5"/><path d="M20 15v5h-5"/><path d="M9 20H4v-5"/></svg></button>
+          </div>
+        </div>
+
+        <div class="work-actions">
+          <button id="beginWorkBtn" class="btn primary work-main-btn"><span class="btn-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z" fill="currentColor" stroke="none"/></svg></span><span class="btn-copy"><strong>Comienzo</strong><small>Registrar inicio del trabajo</small></span></button>
+          <button id="stopWorkBtn" class="btn warning work-main-btn hidden"><span class="btn-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/></svg></span><span class="btn-copy"><strong>Parada</strong><small>Detener y registrar motivo</small></span></button>
+          <button id="continueWorkBtn" class="btn primary work-main-btn hidden"><span class="btn-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z" fill="currentColor" stroke="none"/></svg></span><span class="btn-copy"><strong>Continuar</strong><small>Reanudar el trabajo</small></span></button>
+          <button id="finishPausedPruning" class="btn warning full hidden" type="button">Marcar tramos podados</button>
+          <div class="work-secondary-actions">
+            <button id="incidentWorkBtn" class="btn ghost work-secondary-btn"><span class="btn-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l8 14H4z"/><path d="M12 10v4"/><circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/></svg></span><span class="btn-copy"><strong>Incidencia</strong><small>Registrar incidencia</small></span></button>
+            <button id="viewDraftReportBtn" class="btn ghost work-secondary-btn"><span class="btn-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h10"/><path d="M8 12h10"/><path d="M8 17h10"/><circle cx="5" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="5" cy="17" r="1" fill="currentColor" stroke="none"/></svg></span><span class="btn-copy"><strong>Resumen</strong><small>Ver informe de trabajo</small></span></button>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- Marcado manual de tramos podados -->
+    <section id="screen-pruning-zones" class="screen">
+      <header class="topbar">
+        <button id="backFromPruningZones" class="back-btn" type="button" aria-label="Volver al trabajo de poda">‹</button>
+        <div><div class="brand-title">Tramos podados</div><div id="pruningParcelLabel" class="brand-subtitle"></div></div>
+      </header>
+      <div class="map-wrap">
+        <div id="mapPruning" class="map"></div>
+        <div id="pruningEditorLocationStatus" class="pruning-location-status hidden" role="status"></div>
+        <div class="map-tools">
+          <button id="centerPruningLocation" class="round-btn" type="button" aria-label="Centrar mi posición" title="Centrar mi posición" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/><circle cx="12" cy="12" r="3"/></svg></button>
+        </div>
+      </div>
+      <footer class="fixed-footer v982-pruning-footer">
+        <p id="pruningInstructions" class="footer-info" aria-live="polite"></p>
+        <div id="pruningMarkActions" class="button-row">
+          <button id="undoPruningPoint" class="btn ghost" type="button" disabled>Borrar comienzo</button>
+          <button id="selectPruningSegment" class="btn ghost" type="button" disabled>Elegir tramo para quitar</button>
+        </div>
+        <div id="pruningSelectActions" class="button-row hidden">
+          <button id="cancelPruningSelection" class="btn ghost" type="button">Volver a marcar</button>
+          <button id="removePruningSegment" class="btn ghost" type="button" disabled>Quitar tramo</button>
+        </div>
+        <div class="button-row v984-pruning-finish">
+          <button id="savePruningProgress" class="btn ghost" type="button">Guardar avance</button>
+          <button id="finishPruningWork" class="btn primary" type="button" disabled>Finalizar poda de la parcela</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Informe -->
+    <section id="screen-report" class="screen">
+      <header class="topbar">
+        <button id="reportBackBtn" class="back-btn"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div id="reportTitle" class="brand-title">Informe de trabajo</div>
+          <div id="reportSubtitle" class="brand-subtitle">—</div>
+        </div>
+      </header>
+
+      <main class="report-panel">
+        <div id="reportStatusChip" class="status-chip">Borrador</div>
+        <div id="reportTreatmentIdentity" class="v981-treatment-identity hidden">
+          <div class="v981-identity-head"><strong>TRATAMIENTO FITOSANITARIO</strong><button id="openTreatmentHelp" type="button" class="v981-help-button" aria-label="Ayuda sobre la numeración de tratamientos">?</button></div>
+          <div class="v981-identity-values"><span>Campaña <strong id="reportTreatmentCampaign">—</strong></span><span>Nº tratamiento <strong id="reportTreatmentNumber">Sin asignar</strong></span></div>
+          <button id="editTreatmentAssignment" class="btn ghost v981-edit-assignment" type="button">Asignar / editar tratamiento</button>
+        </div>
+        <div class="report-cards report-cards-compact">
+          <div><span>Tiempo total</span><strong id="reportTotal">—</strong></div>
+          <div><span>Distancia</span><strong id="reportDistance">—</strong></div>
+          <div><span>Recargas</span><strong id="reportRefills">—</strong></div>
+          <div><span>Viento</span><strong id="reportWind">—</strong></div>
+        </div>
+
+        <div id="reportFinalActions" class="report-final-actions" aria-label="Acciones del informe final">
+          <button id="shareFinalReportBtn" class="btn primary report-action-btn">Compartir resumen</button>
+          <button id="printFinalReportBtn" class="btn ghost report-action-btn">Generar / guardar PDF</button>
+        </div>
+
+        <button id="nextPruningParcelBtn" class="btn ghost full v984-next-parcel hidden" type="button">Elegir otra parcela</button>
+        <details id="reportRecordActions" class="v98-record-actions hidden" aria-label="Acciones de esta ficha">
+          <summary>Acciones de esta ficha <span aria-hidden="true">⌄</span></summary>
+          <div class="v98-record-buttons">
+            <button id="exportCurrentRecord" class="btn ghost" type="button">Exportar ficha y GPS (JSON)</button>
+            <button id="deleteCurrentRecord" class="btn danger outline" type="button">Eliminar esta ficha</button>
+          </div>
+        </details>
+        <details id="reportTreatmentParts" class="v98-treatment-parts hidden"></details>
+        <button id="backToTreatmentGroup" class="btn ghost full v98-back-group hidden" type="button">Volver al tratamiento</button>
+
+        <div id="pendingWorkActions" class="pending-work-actions hidden">
+          <button id="resumePendingWorkBtn" class="btn primary pending-action-btn">Retomar / continuar</button>
+          <button id="finishPendingWorkBtn" class="btn warning pending-action-btn">Terminar trabajo</button>
+        </div>
+
+        <div class="report-map-shell" id="reportMapShell"><button id="expandReportMap" class="btn ghost report-map-expand" type="button" aria-label="Ampliar mapa de recorrido">Ampliar mapa ⛶</button><button id="collapseReportMap" class="btn ghost report-map-collapse hidden" type="button">Cerrar mapa ✕</button><div id="reportMap" class="report-map hidden"></div></div>
+        <div id="reportContent" class="report-content"></div>
+      </main>
+    </section>
+
+    <!-- Historial -->
+    <section id="screen-history" class="screen">
+      <header class="topbar">
+        <button id="backFromHistory" class="back-btn" type="button" aria-label="Volver a la pantalla anterior"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div>
+          <div class="brand-title">Historial</div>
+          <div id="historyScopeTitle" class="brand-subtitle">Todos los trabajos de la explotación</div>
+        </div>
+        <button id="openDataManagement" class="v98-header-settings" type="button" aria-label="Gestión de datos y copias de seguridad" title="Gestión de datos"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.07.07-2.1 2.1-.07-.07a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.05 1.57V21h-3v-.8a1.7 1.7 0 0 0-1.05-1.57 1.7 1.7 0 0 0-1.87.34l-.07.07-2.1-2.1.07-.07A1.7 1.7 0 0 0 6.03 15a1.7 1.7 0 0 0-1.57-1.05H4v-3h.46A1.7 1.7 0 0 0 6.03 9.9 1.7 1.7 0 0 0 5.69 8l-.07-.07 2.1-2.1.07.07a1.7 1.7 0 0 0 1.87.34A1.7 1.7 0 0 0 10.71 4.7V4h3v.7a1.7 1.7 0 0 0 1.05 1.57 1.7 1.7 0 0 0 1.87-.34l.07-.07 2.1 2.1-.07.07a1.7 1.7 0 0 0-.34 1.87 1.7 1.7 0 0 0 1.57 1.05H20v3h-.46A1.7 1.7 0 0 0 19.4 15Z"/></svg></button>
+      </header>
+
+      <main class="panel v98-history-panel">
+        <div class="campaign-filter">
+          <label for="historyCampaign">CAMPAÑA / AÑO</label>
+          <select id="historyCampaign"><option value="all">Todas las campañas</option></select>
+        </div>
+        <div class="v981-type-filter">
+          <label for="historyWorkType">TIPO DE TRABAJO</label>
+          <select id="historyWorkType"><option value="all">Todos los tipos</option></select>
+        </div>
+        <div class="history-filters" role="group" aria-label="Filtro de historial">
+          <button class="history-filter active" data-history-filter="all">Todos</button>
+          <button class="history-filter" data-history-filter="pending">Pendientes</button>
+          <button class="history-filter" data-history-filter="completed">Completados</button>
+        </div>
+        <div class="v981-history-title"><h2>Trabajos</h2><button id="openHistoryHelp" class="v981-help-button" type="button" aria-label="Ayuda sobre el historial" title="Consultar ayuda del historial">?</button></div>
+        <button id="openPruningDayReport" class="btn ghost full v984-day-report-entry" type="button">Informe diario de poda</button>
+        <div id="historyList" class="history-list" aria-live="polite"></div>
+      </main>
+    </section>
+
+    <section id="screen-pruning-day-report" class="screen">
+      <header class="topbar">
+        <button id="backFromPruningDayReport" class="back-btn" type="button" aria-label="Volver al historial"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div><div class="brand-title">Informe diario de poda</div><div class="brand-subtitle">Trabajo por fecha y operario</div></div>
+      </header>
+      <main class="panel v984-day-report">
+        <div class="v984-day-filters">
+          <label for="pruningDayDate">Jornada<input id="pruningDayDate" type="date"></label>
+          <label for="pruningDayOperator">Operario<select id="pruningDayOperator"></select></label>
+        </div>
+        <div id="pruningDaySummary" class="footer-info" role="status"></div>
+        <button id="downloadPruningDayReport" class="btn primary full" type="button" disabled>Generar / guardar PDF</button>
+        <div id="pruningDayParcels" class="v984-day-parcels" aria-live="polite"></div>
+      </main>
+    </section>
+
+    <!-- Gestión general separada del historial y de las fichas -->
+    <section id="screen-data-management" class="screen">
+      <header class="topbar">
+        <button id="backFromDataManagement" class="back-btn" type="button" aria-label="Volver al historial"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.8.8</div></div>
+      </header>
+      <main class="panel v98-management-panel">
+        <div class="v98-management-intro"><strong>Datos guardados en este dispositivo</strong><p>Estas operaciones afectan a varios trabajos, no a una ficha concreta. Conserva una copia JSON fuera de Safari antes de borrar o cambiar de teléfono.</p></div>
+        <div class="v98-management-group"><h2>Copias de seguridad generales</h2>
+          <button id="exportArchive" class="btn ghost full" type="button">Exportar copia completa (JSON)</button>
+          <label class="btn ghost full archive-import-btn" for="importArchive">Restaurar copia JSON sin borrar trabajos</label>
+          <input id="importArchive" type="file" accept=".json,application/json" />
+          <p>La restauración añade las fichas que faltan; no reemplaza automáticamente registros que ya existen.</p>
+        </div>
+        <div class="v98-management-group v98-management-danger"><h2>Eliminación general</h2>
+          <p>Solo para vaciar el historial completo. No borra los archivos GeoJSON originales ni las capas guardadas.</p>
+          <button id="clearHistory" class="btn danger outline full" type="button">Borrar TODO el historial local</button>
+        </div>
+        <button id="managementReturnBtn" class="btn primary full" type="button">Volver al historial</button>
+      </main>
+    </section>
+
+    <!-- Ayuda de historial (sin modificar filtros ni trabajos) -->
+    <div id="historyHelpModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="historyHelpTitle">
+      <div class="modal-card v981-modal-card">
+        <h2 id="historyHelpTitle">Cómo usar el historial</h2>
+        <p>La lista <strong>Trabajos</strong> reúne todas las labores, antiguas y nuevas, ordenadas desde la más reciente.</p>
+        <p>Puedes combinar tres filtros: <strong>campaña</strong>, <strong>tipo de trabajo</strong> y <strong>estado</strong> (todos, pendientes o completados).</p>
+        <p>Los <strong>tratamientos fitosanitarios numerados</strong> se muestran como una ficha conjunta, aunque abarquen varias parcelas o días. Abre el tratamiento para consultar sus fichas y recorridos.</p>
+        <p>Los trabajos anteriores que todavía no tengan número siguen disponibles y pueden asignarse a un tratamiento desde su ficha, sin perder los datos originales.</p>
+        <p>Para copias de seguridad generales utiliza el engranaje de esta pantalla. Las acciones de una ficha están dentro de ella.</p>
+        <button id="closeHistoryHelp" class="btn primary full" type="button">Volver al historial</button>
+      </div>
+    </div>
+
+    <!-- Ayuda de tratamiento -->
+    <div id="treatmentHelpModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="treatmentHelpTitle">
+      <div class="modal-card v981-modal-card">
+        <h2 id="treatmentHelpTitle">Número de tratamiento</h2>
+        <p>El número cuenta los <strong>tratamientos fitosanitarios realizados en toda la explotación durante una campaña</strong>, no las parcelas ni los días trabajados.</p>
+        <p>Un mismo tratamiento puede reunir distintas parcelas, jornadas y recorridos, todos con su información individual.</p>
+        <p>Puedes vincular una ficha a uno existente, crear el siguiente número o introducir un número histórico que aún no esté utilizado. La aplicación impedirá duplicar tratamientos de la misma campaña.</p>
+        <p>Los trabajos de desbroce y otras labores no necesitan esta numeración. Cambiar una asignación no modifica las posiciones GPS, las fechas ni los informes guardados.</p>
+        <button id="closeTreatmentHelp" class="btn primary full" type="button">Volver a la ficha</button>
+      </div>
+    </div>
+
+    <!-- Asignación de tratamiento desde ficha histórica -->
+    <div id="treatmentAssignmentModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="assignmentTitle">
+      <div class="modal-card v981-modal-card v981-assignment-card">
+        <h2 id="assignmentTitle">Asignar / editar tratamiento</h2>
+        <p id="assignmentScopeText" class="v981-modal-intro"></p>
+        <label for="assignmentCampaign">Campaña</label>
+        <input id="assignmentCampaign" type="number" min="2000" max="2100" step="1" inputmode="numeric" />
+        <div class="v981-assign-modes" role="radiogroup" aria-label="Tipo de asignación">
+          <label><input type="radio" name="assignmentMode" value="existing" /> Vincular a un tratamiento existente</label>
+          <label><input type="radio" name="assignmentMode" value="new" /> Crear siguiente tratamiento disponible</label>
+          <label><input type="radio" name="assignmentMode" value="manual" /> Asignar un número histórico concreto</label>
+          <label id="assignmentUnlinkOption"><input type="radio" name="assignmentMode" value="unlink" /> Quitar asignación (conservar ficha)</label>
+        </div>
+        <div id="assignmentExistingWrap" class="v981-assignment-extra hidden"><label for="assignmentExisting">Tratamiento existente</label><select id="assignmentExisting"></select></div>
+        <div id="assignmentManualWrap" class="v981-assignment-extra hidden"><label for="assignmentManualNumber">Número histórico sin utilizar</label><input id="assignmentManualNumber" type="number" min="1" max="9999" inputmode="numeric" placeholder="Ej.: 2" /></div>
+        <p id="assignmentFeedback" class="v981-assignment-feedback" role="status"></p>
+        <div class="v981-assignment-actions"><button id="cancelTreatmentAssignment" class="btn ghost" type="button">Cancelar</button><button id="saveTreatmentAssignment" class="btn primary" type="button">Guardar asignación</button></div>
+      </div>
+    </div>
+
+    <!-- Modal parada -->
+    <div id="stopModal" class="modal hidden">
+      <div class="modal-card">
+        <h2>Motivo de parada</h2>
+        <button class="choice-btn v982-pruning-only hidden" data-stop-reason="Pausa de poda">Pausa de poda</button>
+        <button class="choice-btn" data-stop-reason="Recarga cisterna">Recarga cisterna</button>
+        <button class="choice-btn" data-stop-reason="Pausa técnica / incidencia">Pausa técnica / incidencia</button>
+        <button class="choice-btn" data-stop-reason="Avería / revisión">Avería / revisión</button>
+        <button class="choice-btn" data-stop-reason="Otro motivo">Otro motivo</button>
+        <button class="choice-btn danger-choice v982-pruning-only hidden" data-stop-reason="Marcar tramos podados">Marcar tramos podados</button>
+        <button class="choice-btn danger-choice" data-stop-reason="Fin de tratamiento de la parcela">Fin de tratamiento de la parcela</button>
+        <button id="cancelStopModal" class="btn ghost full"><span class="inline-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></span><span>Cancelar</span></button>
+      </div>
+    </div>
+
+    <!-- Modal incidencia -->
+    <div id="incidentModal" class="modal hidden">
+      <div class="modal-card">
+        <h2>Nueva incidencia</h2>
+        <label>Tipo</label>
+        <select id="incidentType"></select>
+        <div class="select-edit">
+          <input id="newIncidentType" type="text" placeholder="Añadir nuevo tipo" />
+          <button id="addIncidentType" class="mini-btn">Añadir</button>
+        </div>
+
+        <label>Estado</label>
+        <select id="incidentStatus">
+          <option>Pendiente</option>
+          <option>Revisada</option>
+          <option>Reparada</option>
+          <option>Descartada</option>
+        </select>
+
+        <label>Observación</label>
+        <textarea id="incidentNotes" rows="3" placeholder="Opcional"></textarea>
+
+        <label>Foto</label>
+        <input id="incidentPhoto" type="file" accept="image/*" />
+        <small class="hint">Puedes elegir cámara o galería según permita el móvil. La foto se comprimirá antes de guardarse.</small>
+
+        <div class="button-row">
+          <button id="saveIncident" class="btn primary"><span class="inline-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h12l2 2v12H5z"/><path d="M8 5v6h8V5"/><path d="M9 19h6"/></svg></span><span>Guardar</span></button>
+          <button id="cancelIncident" class="btn ghost"><span class="inline-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></span><span>Cancelar</span></button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="./data.js"></script>
+  <script src="./pdf-v95.js"></script>
+  <script src="./campaign-v97.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

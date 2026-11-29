@@ -1,0 +1,10 @@
+{
+  "name": "Pazo Baion GPS",
+  "short_name": "Baion GPS",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f8f3e8",
+  "theme_color": "#184b34",
+  "description": "Beta v9.8.8 de Pazo Baion GPS con informe visual único e informe final para compartir, guardar o imprimir.",
+  "icons": []
+}
