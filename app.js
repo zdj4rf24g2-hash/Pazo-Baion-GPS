@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "Beta v9.8.8";
+  const VERSION = "Beta v9.8.9";
   const LS = {
     map: "pbgps_parcel_geojson_v08",
     incidentLayer: "pbgps_incident_layer_geojson_v08",
@@ -526,6 +526,7 @@
     stopPruningLocation();
     setAppHeight();
     qsa(".screen").forEach(s => s.classList.remove("active"));
+    if(screenId !== "screen-work") $("workMapShell").classList.remove("work-map-expanded");
     if(screenId !== "screen-report" && $("reportMapShell")) $("reportMapShell").classList.remove("is-expanded");
     const screen = $(screenId);
     state.gpsCalibrationRequest = null;
@@ -1251,7 +1252,8 @@
       ...options
     });
     const tile = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-      maxZoom: 20,
+      maxZoom: 22,
+      maxNativeZoom: 18,
       attribution: "Tiles © Esri",
       keepBuffer: 6,
       updateWhenIdle: false,
@@ -1754,6 +1756,9 @@
 
   function prepareWorkScreenFromState(){
     if(!state.work) return;
+    if(isPruningWork(state.work) && state.work.status === "pendiente"){
+      state.work.status = state.work.startedAt ? "parado" : "preparado";
+    }
     ensureTimeline(state.work);
     recoverRouteForReport(state.work);
 
@@ -1782,7 +1787,7 @@
       $("stopWorkBtn").classList.add("hidden");
       $("continueWorkBtn").classList.remove("hidden");
       setWorkStateUi("Parado");
-    } else if(state.work.status === "trabajando" || state.work.startedAt){
+    } else if(state.work.status === "trabajando" || (!isPruningWork(state.work) && state.work.startedAt)){
       state.work.status = "trabajando";
       $("beginWorkBtn").classList.add("hidden");
       $("stopWorkBtn").classList.remove("hidden");
@@ -3174,8 +3179,11 @@
     if(!parcel) return toast("Carga las capas de la parcela para poder marcar los tramos de poda.");
     const finishAt = Date.now();
     const context = pruningContext(work,finishAt);
-    if(work.status==="trabajando") savePruningCheckpoint(finishAt);
-    state.pruningEditor = {workId:work.id, parcel, finishAt, returnTo, context, start:null, selecting:false, selected:null};
+    if(work.status==="trabajando"){
+      suspendCurrentWork("Marcado de tramos de poda",finishAt);
+      if(work.status === "trabajando") return;
+    }
+    state.pruningEditor = {workId:work.id, parcel, finishAt, returnTo, context, start:null, selecting:false, selected:null, editingIndex:null};
     $("pruningParcelLabel").textContent = `${work.parcel} · ${context.operator}`;
     show("screen-pruning-zones");
     updatePruningEditor();
@@ -3327,15 +3335,18 @@
     const segments = pruningSegments(state.work);
     const zones = pruningZones(state.work);
     $("pruningInstructions").textContent = state.savingPruning ? "Guardando la ficha de poda…"
-      : editor.selecting ? "Toca el tramo que quieres quitar."
+      : editor.selecting ? "Selecciona una parra para editarla o borrarla."
+      : editor.editingIndex !== null ? (editor.start ? "Toca el nuevo fin de la parra." : "Toca el nuevo comienzo de la parra.")
       : editor.start ? "Toca el fin de esta parra."
       : `${segments.length} ${segments.length===1 ? "tramo guardado" : "tramos guardados"} · toca el comienzo de una parra.`;
     $("pruningMarkActions").classList.toggle("hidden",editor.selecting);
     $("pruningSelectActions").classList.toggle("hidden",!editor.selecting);
     $("undoPruningPoint").disabled = state.savingPruning || !editor.start;
-    $("selectPruningSegment").disabled = state.savingPruning || !!editor.start || !segments.length;
+    $("selectPruningSegment").disabled = state.savingPruning || !!editor.start || editor.editingIndex !== null || !segments.length;
     $("removePruningSegment").disabled = state.savingPruning || editor.selected === null;
-    $("savePruningProgress").disabled = state.savingPruning || !!editor.start || editor.selecting;
+    $("editPruningSegment").disabled = state.savingPruning || editor.selected === null;
+    $("cancelPruningEdit").classList.toggle("hidden",editor.editingIndex === null);
+    $("savePruningProgress").disabled = state.savingPruning || !!editor.start || editor.selecting || editor.editingIndex !== null;
     $("finishPruningWork").disabled = $("savePruningProgress").disabled || !(segments.length || zones.length);
     if(!editor.layers) return;
     editor.layers.clearLayers();
@@ -3392,8 +3403,15 @@
     if(!validPruningSegment(points,editor.parcel.geometry)){
       return toast("El fin debe ser distinto del comienzo y el tramo debe quedar dentro de la parcela.");
     }
-    const segment = {type:"Feature",properties:{...editor.context,markedAt:Date.now()},geometry:{type:"LineString",coordinates:points}};
-    if(!storePruningSegments([...(state.work.pruningSegments || []),segment])) return;
+    const original = editor.editingIndex === null ? null : pruningSegments(state.work)[editor.editingIndex];
+    if(editor.editingIndex !== null && !original) return;
+    const segment = original
+      ? {...original,properties:{...original.properties,editedAt:Date.now()},geometry:{type:"LineString",coordinates:points}}
+      : {type:"Feature",properties:{...editor.context,markedAt:Date.now()},geometry:{type:"LineString",coordinates:points}};
+    const segments = original ? state.work.pruningSegments.map(item=>item===original ? segment : item)
+      : [...(state.work.pruningSegments || []),segment];
+    if(!storePruningSegments(segments)) return;
+    editor.editingIndex = null;
     editor.start = null;
     updatePruningEditor();
   }
@@ -3410,7 +3428,14 @@
     updatePruningEditor();
   }
 
+  function setPruningMapExpanded(expanded){
+    $("screen-pruning-zones").classList.toggle("pruning-map-expanded",expanded);
+    $("expandPruningMap").textContent = expanded ? "Reducir mapa" : "Ampliar mapa";
+    afterLayoutStable(()=>state.maps.pruning?.invalidateSize());
+  }
+
   function leavePruningEditor(){
+    setPruningMapExpanded(false);
     stopPruningLocation();
     state.pruningEditor = null;
     destroyMap("pruning","mapPruning");
@@ -3419,7 +3444,7 @@
   function closePruningEditor(){
     const editor = state.pruningEditor;
     if(!editor || state.savingPruning) return;
-    if(editor.start && !confirm("¿Volver y descartar este punto de comienzo?")) return;
+    if((editor.start || editor.editingIndex !== null) && !confirm("¿Volver y descartar el marcado o la edición sin terminar?")) return;
     leavePruningEditor();
     show(editor.returnTo);
   }
@@ -3515,8 +3540,10 @@
         savePruningCheckpoint(now);
       }
       const liveTimeline = workTimeline(state.work, liveClock(state.work, now), {includeOpen:true});
-      $("totalTime").textContent = fmtTime(liveTimeline.elapsedMs);
-      $("partialTime").textContent = fmtTime(currentSegmentMs(state.work, now, {live:true}));
+      const pruning = isPruningWork(state.work);
+      $("totalTime").textContent = fmtTime(pruning ? activeElapsedMs(state.work,now,{live:true}) : liveTimeline.elapsedMs);
+      $("partialTime").textContent = fmtTime(pruning && state.work.status !== "trabajando"
+        ? 0 : currentSegmentMs(state.work, now, {live:true}));
       checkWindPrompt();
     }
     requestAnimationFrame(() => setTimeout(tick, 1000));
@@ -4301,7 +4328,7 @@
     try{
       const map=L.map(el,{zoomControl:false,attributionControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,keyboard:false,tap:false,preferCanvas:true});
       state.maps.report=map;
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,keepBuffer:4}).addTo(map);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:22,maxNativeZoom:18,keepBuffer:4}).addTo(map);
       const features=workGeometries(w);
       let areaBounds=null;
       for(const feature of features){
@@ -5657,6 +5684,30 @@
     $("savePruningProgress").onclick = () => savePruningParcel(false);
     $("finishPruningWork").onclick = () => savePruningParcel(true);
     $("finishPausedPruning").onclick = () => openPruningEditor("screen-work");
+    $("expandWorkMap").onclick = () => {
+      if(isPruningWork(state.work)){
+        openPruningEditor("screen-work");
+        if(state.pruningEditor) setPruningMapExpanded(true);
+      }else{
+        $("workMapShell").classList.toggle("work-map-expanded");
+        $("expandWorkMap").setAttribute("aria-label",$("workMapShell").classList.contains("work-map-expanded") ? "Reducir mapa" : "Ampliar mapa");
+        afterLayoutStable(()=>state.maps.work?.invalidateSize());
+      }
+    };
+    $("expandPruningMap").onclick = () => setPruningMapExpanded(!$("screen-pruning-zones").classList.contains("pruning-map-expanded"));
+    $("editPruningSegment").onclick = () => {
+      const editor = state.pruningEditor;
+      if(!editor || editor.selected === null || state.savingPruning) return;
+      editor.editingIndex = editor.selected;
+      editor.selecting = false;
+      editor.start = null;
+      updatePruningEditor();
+    };
+    $("cancelPruningEdit").onclick = () => {
+      state.pruningEditor.editingIndex = null;
+      state.pruningEditor.start = null;
+      updatePruningEditor();
+    };
 
     $("cancelStopModal").onclick = closeStopModal;
     qsa("[data-stop-reason]").forEach(b => b.addEventListener("click", () => handleStop(b.dataset.stopReason)));

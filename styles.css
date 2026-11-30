@@ -1513,3 +1513,38 @@ input:focus,select:focus,textarea:focus{
 .pruning-work-days li{
   padding:10px 12px;border:1px solid var(--border);border-radius:14px;background:#fffdf6;color:var(--green);
 }
+
+/* Beta v9.8.9: poda, lectura y mapa como elemento principal. */
+#screen-work.v982-pruning-work .work-main-btn,
+#screen-work.v982-pruning-work .work-secondary-btn{min-height:48px!important;padding:7px 10px!important;border-radius:20px!important;gap:8px!important}
+#screen-work.v982-pruning-work .work-actions{gap:6px!important}
+#screen-work.v982-pruning-work .work-secondary-actions{gap:8px}
+#screen-work.v982-pruning-work .btn-icon{width:30px!important;height:30px!important;flex:0 0 30px}
+#screen-work.v982-pruning-work .btn-icon .ui-icon{width:18px;height:18px}
+#screen-work.v982-pruning-work .btn-copy strong{font-size:15px!important;line-height:1.15}
+#screen-work.v982-pruning-work .btn-copy small{font-size:10px!important;line-height:1.2}
+#screen-work.v982-pruning-work #finishPausedPruning{min-height:40px!important;padding:6px 9px!important;font-size:14px!important}
+#screen-work.v982-pruning-work .metric-card small{font-size:12px!important}
+#screen-work.v982-pruning-work .metric-card strong#partialTime,
+#screen-work.v982-pruning-work .metric-card strong#totalTime,
+#screen-work.v982-pruning-work .metric-card strong#workStateLabel{font-size:20px!important;line-height:1.1!important;font-weight:700!important}
+#screen-work.v982-pruning-work .work-shell{gap:7px!important}
+.work-map-tools{display:flex;flex-direction:column;gap:8px}
+#expandWorkMap{font-size:27px;line-height:1}
+#workMapShell.work-map-expanded{position:fixed!important;inset:0!important;width:100%!important;height:var(--app-height,100dvh)!important;z-index:4000;border-radius:0!important}
+#screen-pruning-zones .map-tools{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#expandPruningMap{min-height:40px;padding:7px 10px;font-size:12px}
+#screen-pruning-zones.pruning-map-expanded .map-wrap{position:absolute!important;inset:0!important;height:100%!important;width:100%!important;border-radius:0!important;min-height:0!important}
+#screen-pruning-zones.pruning-map-expanded .topbar{position:relative;z-index:1200;pointer-events:none;background:rgba(251,248,238,.95);border-radius:0 0 20px 20px;padding:8px;min-height:64px;height:auto;margin:0}
+#screen-pruning-zones.pruning-map-expanded .topbar button{pointer-events:auto}
+#screen-pruning-zones.pruning-map-expanded .map-tools{top:calc(90px + env(safe-area-inset-top));right:12px}
+#screen-pruning-zones.pruning-map-expanded .pruning-location-status{top:calc(90px + env(safe-area-inset-top));max-width:calc(100% - 145px)}
+#screen-pruning-zones.pruning-map-expanded .fixed-footer{position:absolute;bottom:env(safe-area-inset-bottom);left:10px;right:10px;z-index:1200;background:rgba(251,248,238,.96);border-radius:20px;padding:8px}
+#screen-pruning-zones .fixed-footer .btn{min-height:40px!important;padding:6px 8px!important;font-size:12px!important}
+#screen-pruning-zones .fixed-footer .button-row{gap:5px}
+.splash-loader{display:flex;gap:9px;align-items:center;justify-content:center;height:16px;flex:0 0 16px}
+.splash-loader i{display:block;width:7px;height:7px;background:var(--olive);border-radius:50%;animation:pbgps-loading 1.5s ease-in-out infinite}
+.splash-loader i:nth-child(2){animation-delay:.2s;background:var(--gold)}
+.splash-loader i:nth-child(3){animation-delay:.4s}
+@keyframes pbgps-loading{0%,70%,100%{opacity:.3;transform:scale(.7)}35%{opacity:1;transform:scale(1.2)}}
+@media(prefers-reduced-motion:reduce){.splash-loader i{animation:none;opacity:.7}}

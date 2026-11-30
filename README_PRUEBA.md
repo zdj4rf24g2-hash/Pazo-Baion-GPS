@@ -1,12 +1,17 @@
-# PAZO BAION GPS · BETA v9.8.8
+# PAZO BAION GPS · BETA v9.8.9
 
-Versión de prueba del 24 de noviembre de 2026, basada en la Beta v9.8.7.
+Versión de prueba del 30 de noviembre de 2026, basada en la Beta v9.8.8.
 
-## Corrección de compatibilidad de capas
+## Cambios de esta versión
 
-La validación admite vértices consecutivos con la misma longitud y latitud. Los omite únicamente para comprobar la geometría: el GeoJSON importado permanece intacto. Se mantienen los controles de cierre, coordenadas, superficie y cruces. Las claves de almacenamiento se conservan para recuperar las capas y el historial de las versiones anteriores.
-
-El acceso automático a una carpeta concreta de Archivos en iPhone queda pendiente de definir una alternativa compatible; no se modifica el selector de archivos.
+- Botones de poda más compactos, indicadores más legibles y mayor espacio para el mapa.
+- Abrir una poda pendiente conserva su pausa. Solo Comenzar poda o Retomar poda activan el reloj. En poda, Total cuenta el tiempo activo; Tramo/parada muestra cero durante la pausa.
+- Pulsa Ampliar mapa (⛶) en el mapa GPS de poda: abre el mapa de marcado ampliado. Si estabas trabajando se registra la pausa, y no se reanuda al volver. Tu posición permanece visible cuando el GPS está disponible.
+- Puedes usar Marcar tramos podados durante la pausa. Dos toques guardan una parra independiente. Para corregirla, pulsa Editar / borrar parra, toca su línea y elige Editar extremos o Quitar tramo. La edición solicita un nuevo comienzo y un nuevo fin, mantiene fecha y operario y permite cancelar antes de sustituir el tramo.
+- Reducir mapa devuelve la vista habitual del editor; la flecha superior vuelve al trabajo. Guardar avance conserva la ficha y permite cambiar de parcela. Finalizar poda de la parcela cierra toda la parcela.
+- El satélite utiliza imágenes hasta el nivel 18 y las amplía hasta zoom visual 22. La nitidez queda limitada por la imagen de origen. No aporta imágenes sin conexión ni garantiza disponibilidad del proveedor.
+- La pantalla inicial muestra tres puntos animados en tonos oliva y oro, sin añadir esperas artificiales. Respeta la preferencia de movimiento reducido.
+- Se mantiene la compatibilidad de vértices consecutivos duplicados de v9.8.8. No se cambian claves de almacenamiento ni se incluyen datos reales.
 
 ## Operario del terminal
 

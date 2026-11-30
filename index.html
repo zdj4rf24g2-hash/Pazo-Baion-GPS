@@ -20,7 +20,8 @@
         <div class="splash-name">PAZO BAION</div>
         <div class="splash-divider" aria-hidden="true"><span></span>●<span></span></div>
         <div class="splash-subtitle">Control GPS de viñedos</div>
-        <div class="splash-version">Beta v9.8.8</div>
+        <div class="splash-loader" role="status" aria-label="Cargando aplicación"><i></i><i></i><i></i></div>
+        <div class="splash-version">Beta v9.8.9</div>
       </div>
       <div class="splash-landscape" role="img" aria-label="Vista ornamental de un viñedo"></div>
     </section>
@@ -277,7 +278,7 @@
     <section id="screen-treatment-setup" class="screen">
       <header class="topbar">
         <button id="backFromTreatmentSetup" class="back-btn" type="button" aria-label="Volver a tipo de trabajo">‹</button>
-        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.8.8</div></div>
+        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.8.9</div></div>
       </header>
       <main class="panel treatment-panel">
         <h1>Identificar tratamiento</h1>
@@ -377,10 +378,10 @@
           </button>
         </div>
 
-        <div class="map-wrap work-map clean-map">
+        <div id="workMapShell" class="map-wrap work-map clean-map">
           <div id="mapWork" class="map"></div>
           <div id="pruningWorkLocationStatus" class="pruning-location-status hidden" role="status"></div>
-          <div class="map-tools work-map-tools">
+          <div class="map-tools work-map-tools"><button id="expandWorkMap" class="round-btn" type="button" aria-label="Ampliar mapa" title="Ampliar mapa">⛶</button>
             <button id="centerTractor" class="round-btn" title="Centrar posición"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M15 4h5v5"/><path d="M20 15v5h-5"/><path d="M9 20H4v-5"/></svg></button>
           </div>
         </div>
@@ -408,18 +409,18 @@
         <div id="mapPruning" class="map"></div>
         <div id="pruningEditorLocationStatus" class="pruning-location-status hidden" role="status"></div>
         <div class="map-tools">
-          <button id="centerPruningLocation" class="round-btn" type="button" aria-label="Centrar mi posición" title="Centrar mi posición" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <button id="expandPruningMap" class="btn ghost" type="button">Ampliar mapa</button><button id="centerPruningLocation" class="round-btn" type="button" aria-label="Centrar mi posición" title="Centrar mi posición" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/><circle cx="12" cy="12" r="3"/></svg></button>
         </div>
       </div>
       <footer class="fixed-footer v982-pruning-footer">
         <p id="pruningInstructions" class="footer-info" aria-live="polite"></p>
         <div id="pruningMarkActions" class="button-row">
           <button id="undoPruningPoint" class="btn ghost" type="button" disabled>Borrar comienzo</button>
-          <button id="selectPruningSegment" class="btn ghost" type="button" disabled>Elegir tramo para quitar</button>
-        </div>
+          <button id="selectPruningSegment" class="btn ghost" type="button" disabled>Editar / borrar parra</button>
+        <button id="cancelPruningEdit" class="btn ghost hidden" type="button">Cancelar edición</button></div>
         <div id="pruningSelectActions" class="button-row hidden">
           <button id="cancelPruningSelection" class="btn ghost" type="button">Volver a marcar</button>
-          <button id="removePruningSegment" class="btn ghost" type="button" disabled>Quitar tramo</button>
+          <button id="editPruningSegment" class="btn ghost" type="button" disabled>Editar extremos</button><button id="removePruningSegment" class="btn ghost" type="button" disabled>Quitar tramo</button>
         </div>
         <div class="button-row v984-pruning-finish">
           <button id="savePruningProgress" class="btn ghost" type="button">Guardar avance</button>
@@ -529,7 +530,7 @@
     <section id="screen-data-management" class="screen">
       <header class="topbar">
         <button id="backFromDataManagement" class="back-btn" type="button" aria-label="Volver al historial"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
-        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.8.8</div></div>
+        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.8.9</div></div>
       </header>
       <main class="panel v98-management-panel">
         <div class="v98-management-intro"><strong>Datos guardados en este dispositivo</strong><p>Estas operaciones afectan a varios trabajos, no a una ficha concreta. Conserva una copia JSON fuera de Safari antes de borrar o cambiar de teléfono.</p></div>
