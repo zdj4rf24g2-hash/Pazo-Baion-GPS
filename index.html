@@ -8,10 +8,12 @@
 
   <!-- Leaflet JS se carga desde CDN; el CSS crítico de Leaflet está integrado localmente en styles.css para evitar fallos de visualización en iPhone. -->
   <link rel="stylesheet" href="./styles.css" />
+  <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; script-src 'self' https://unpkg.com; frame-src 'none'">
   <link rel="manifest" href="./manifest.json" />
 </head>
 <body>
   <div id="app">
+    <aside id="storageWarning99" hidden role="alert" class="storage-warning99">Error de almacenamiento. No cierres la aplicación sin asegurar tus datos. <button id="emergencyBackup99" type="button">Exportar copia de emergencia</button></aside>
 
     <!-- Pantalla de carga -->
     <section id="screen-splash" class="screen active splash-screen" aria-label="Pazo Baion GPS, pantalla de inicio">
@@ -21,7 +23,7 @@
         <div class="splash-divider" aria-hidden="true"><span></span>●<span></span></div>
         <div class="splash-subtitle">Control GPS de viñedos</div>
         <div class="splash-loader" role="status" aria-label="Cargando aplicación"><i></i><i></i><i></i></div>
-        <div class="splash-version">Beta v9.8.9</div>
+        <div class="splash-version">Beta v9.9.0</div>
       </div>
       <div class="splash-landscape" role="img" aria-label="Vista ornamental de un viñedo"></div>
     </section>
@@ -278,7 +280,7 @@
     <section id="screen-treatment-setup" class="screen">
       <header class="topbar">
         <button id="backFromTreatmentSetup" class="back-btn" type="button" aria-label="Volver a tipo de trabajo">‹</button>
-        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.8.9</div></div>
+        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.9.0</div></div>
       </header>
       <main class="panel treatment-panel">
         <h1>Identificar tratamiento</h1>
@@ -415,6 +417,7 @@
       <footer class="fixed-footer v982-pruning-footer">
         <p id="pruningInstructions" class="footer-info" aria-live="polite"></p>
         <div id="pruningMarkActions" class="button-row">
+          <button id="undoPruning99" class="btn ghost" type="button">Deshacer cambio</button>
           <button id="undoPruningPoint" class="btn ghost" type="button" disabled>Borrar comienzo</button>
           <button id="selectPruningSegment" class="btn ghost" type="button" disabled>Editar / borrar parra</button>
         <button id="cancelPruningEdit" class="btn ghost hidden" type="button">Cancelar edición</button></div>
@@ -530,7 +533,7 @@
     <section id="screen-data-management" class="screen">
       <header class="topbar">
         <button id="backFromDataManagement" class="back-btn" type="button" aria-label="Volver al historial"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
-        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.8.9</div></div>
+        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.9.0</div></div>
       </header>
       <main class="panel v98-management-panel">
         <div class="v98-management-intro"><strong>Datos guardados en este dispositivo</strong><p>Estas operaciones afectan a varios trabajos, no a una ficha concreta. Conserva una copia JSON fuera de Safari antes de borrar o cambiar de teléfono.</p></div>
@@ -538,7 +541,7 @@
           <button id="exportArchive" class="btn ghost full" type="button">Exportar copia completa (JSON)</button>
           <label class="btn ghost full archive-import-btn" for="importArchive">Restaurar copia JSON sin borrar trabajos</label>
           <input id="importArchive" type="file" accept=".json,application/json" />
-          <p>La restauración añade las fichas que faltan; no reemplaza automáticamente registros que ya existen.</p>
+          <p id="offline99">Modo sin conexión: preparación pendiente de comprobar.</p><p id="lastBackup99">Última copia exportada: no consta.</p><p>La restauración añade fichas y permite confirmar individualmente la sustitución por una copia más reciente.</p>
         </div>
         <div class="v98-management-group v98-management-danger"><h2>Eliminación general</h2>
           <p>Solo para vaciar el historial completo. No borra los archivos GeoJSON originales ni las capas guardadas.</p>
@@ -648,6 +651,7 @@
   <script src="./data.js"></script>
   <script src="./pdf-v95.js"></script>
   <script src="./campaign-v97.js"></script>
+  <script src="./reliability-v99.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

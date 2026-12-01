@@ -1,17 +1,9 @@
 PAZO BAION GPS
-Beta v9.8.9 · Premium vitícola ornamental
-Fecha: 30/11/2026
-Base: Beta v9.8.8
+Beta v9.9.0 · Premium vitícola ornamental
+Fecha: 01/12/2026
+Base: Beta v9.8.9
+Estado: BETA DE PRUEBAS — no validada para trabajo real.
 
-CAMBIOS
-1. Botones de poda compactos, con la misma disposición.
-2. Contadores y estado: una poda pendiente no se reanuda al abrir su pantalla.
-3. En poda, Total muestra tiempo activo y el contador parcial queda a cero en pausa.
-4. Mayor letra en indicadores y mayor espacio para el mapa.
-5. Mapa ampliado con Tu posición, controles de marcado, edición y borrado.
-6. Edición de extremos que conserva fecha y operario del tramo.
-7. Fondo satélite ampliable reutilizando imágenes del nivel 18 (hasta zoom visual 22).
-8. Animación ornamental de carga mientras se ve la pantalla de inicio.
-
-PENDIENTE
-Verificación táctil y visual en Safari de iPhone, geolocalización real y disponibilidad del proveedor satélite.
+Correcciones 01–15 autorizadas. Cambios y límites en AUDITORIA_v9_9_0.md.
+Mantener copia JSON fuera del navegador antes de actualizar.
+No se han incorporado datos reales. Se conserva la base original.

@@ -1548,3 +1548,5 @@ input:focus,select:focus,textarea:focus{
 .splash-loader i:nth-child(3){animation-delay:.4s}
 @keyframes pbgps-loading{0%,70%,100%{opacity:.3;transform:scale(.7)}35%{opacity:1;transform:scale(1.2)}}
 @media(prefers-reduced-motion:reduce){.splash-loader i{animation:none;opacity:.7}}
+
+.storage-warning99{position:fixed;top:max(env(safe-area-inset-top),8px);left:8px;right:8px;z-index:10000;background:#8b2821;color:#fff;padding:10px;border-radius:8px;font-size:13px}.storage-warning99[hidden]{display:none}.storage-warning99 button{margin:5px 0 0;padding:5px 8px;color:#7a2019;background:white;border:0;border-radius:5px} 

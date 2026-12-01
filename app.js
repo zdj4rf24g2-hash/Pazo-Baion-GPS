@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "Beta v9.8.9";
+  const VERSION = "Beta v9.9.0";
   const LS = {
     map: "pbgps_parcel_geojson_v08",
     incidentLayer: "pbgps_incident_layer_geojson_v08",
@@ -67,7 +67,8 @@
     layersDirty: false,
     navigationRevision: 0,
     lastStorageWarningAt: 0,
-    lastHeartbeatAt: Date.now()
+    lastHeartbeatAt: Date.now(),
+    activeCache: new Map(), activeQueue: Promise.resolve(), activeReady:false, storageFailed:false, wakeLock:null, wakePending:false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -110,15 +111,19 @@
   }
 
   function getActiveRecords(){
-    return [...mergeWorkSnapshots([storage.get(LS.active)],storage.records(LS.activeRecord)).values()];
+    return [...mergeWorkSnapshots([storage.get(LS.active)],storage.records(LS.activeRecord),[...state.activeCache.values()]).values()];
   }
 
   function getActiveRecord(id){
     const legacy = storage.get(LS.active);
-    return mergeWorkSnapshots([legacy?.id === id ? legacy : null],[storage.get(LS.activeRecord+id)]).get(id) || null;
+    return mergeWorkSnapshots([legacy?.id === id ? legacy : null],[storage.get(LS.activeRecord+id)],[state.activeCache.get(id)]).get(id) || null;
   }
 
   function removeActiveRecord(work){
+    const cached=state.activeCache.get(work.id);
+    if(cached && work.savedAt && compareWorkSnapshots(cached,work)>0)return;
+    state.activeCache.delete(work.id);
+    state.activeQueue=state.activeQueue.catch(()=>{}).then(()=>PBGPS99.active.remove(work.id)).catch(err=>storageWarning(err));
     for(const key of [LS.activeRecord+work.id,LS.active]){
       const saved = storage.get(key);
       if(saved?.id === work.id && (work.savedAt == null || compareWorkSnapshots(saved,work) <= 0)) storage.remove(key);
@@ -163,6 +168,7 @@
       if(isWorkRecord(saved)) state.historyCache = historyWithSnapshot(saved);
     });
     state.archiveWriteQueue=task.catch(err=>{
+      storageWarning(err);
       console.error('Error al archivar trabajo completo',err);
       if(Date.now()-state.lastStorageWarningAt>60000){
         state.lastStorageWarningAt=Date.now();
@@ -277,8 +283,8 @@
     return features.filter(f=>f?.geometry && ['Polygon','MultiPolygon'].includes(f.geometry.type));
   }
   function routeSections(w){
-    if(Array.isArray(w.routeSections) && w.routeSections.length)return w.routeSections.map(s=>cleanRoutePoints(s));
-    return [recoverRouteForReport(w)].filter(s=>s.length);
+    if(w.isTreatmentGroup && Array.isArray(w.routeSections))return w.routeSections.map(s=>cleanRoutePoints(s));
+    return PBGPS99.splitRoute(recoverRouteForReport(w));
   }
   function buildTreatmentReport(group){
     const works=group.works.map(w=>normalizeWorkForReport(w,'history'));
@@ -386,6 +392,7 @@
       const archive=window.PAZO_BAION_ARCHIVE;
       await state.archiveReady;
       await state.archiveWriteQueue;
+      await state.activeQueue.catch(()=>{});
       const sources = await Promise.allSettled([
         archive?.getWorks(), archive?.getCounters(), layerDb.getAll()
       ]);
@@ -406,11 +413,13 @@
         works,counters,layerSets,
         currentParcelsGeoJSON:state.parcelsGeoJSON,
         currentIncidentsGeoJSON:state.parcelsGeoJSON ? state.incidentsGeoJSON : null,
+        terminalOperator:getTerminalOperator(),
         dayConfig:storage.get(LS.day,null),
         savedLists:storage.get(LS.lists,null),
         localIncidents:storage.get(LS.incidents,[]),
         activeLayerSetId:state.activeLayerSetId||null};
       downloadBlob(`PAZO_BAION_COPIA_TRABAJOS_${todayIso()}.json`,JSON.stringify(payload,null,2),'application/json');
+      if(!unavailable.length){storage.set("pbgps_last_backup",payload.exportedAt);$("lastBackup99").textContent="Última copia exportada: "+dateTimeLabelFromMs(toMs(payload.exportedAt));}
       if(unavailable.length) toast(`Se ha exportado una copia con los datos disponibles. No se pudo leer: ${unavailable.join(', ')}.`);
     }catch(err){toast('No se pudo exportar la copia de seguridad: '+err.message);}
   }
@@ -432,9 +441,15 @@
       const obj=JSON.parse(await file.text());
       const works=Array.isArray(obj?.works)?obj.works:(obj?.work?[obj.work]:null);
       if(!works) throw new Error('La copia JSON no contiene fichas.');
-      const invalidIndex = works.findIndex(work=>!isWorkRecord(work));
+      const validImportedWork=w=>isWorkRecord(w)&&(!w.status||['preparado','trabajando','parado','pendiente','finalizado'].includes(w.status))&&['pointsOriginal','pointsClean'].every(k=>(w[k]||[]).every(isValidRoutePoint))&&(!w.parcelFeature||isValidParcelsGeoJSON({type:'FeatureCollection',features:[w.parcelFeature]}))&&(w.routeSections||[]).every(a=>a.every(isValidRoutePoint));
+      const invalidIndex = works.findIndex(work=>!validImportedWork(work));
+      const coordinateOrNull=x=>x?.lat==null&&x?.lng==null||isValidRoutePoint(x);
+      if(works.some(w=>['events','incidents','windReadings'].some(k=>Array.isArray(w?.[k])&&w[k].some(x=>!coordinateOrNull(x)))))throw new Error('Coordenadas inválidas en eventos, incidencias o viento.');
+      if(obj.localIncidents!=null&&(!Array.isArray(obj.localIncidents)||obj.localIncidents.some(x=>!isRecord(x)||typeof x.id!=='string'||!coordinateOrNull(x))))throw new Error('Incidencias locales inválidas.');
+      if(new Set(works.map(w=>w?.id)).size!==works.length)throw new Error('Identificadores de trabajo duplicados.');
+      if(obj.currentParcelsGeoJSON&&!isValidParcelsGeoJSON(obj.currentParcelsGeoJSON)||obj.currentIncidentsGeoJSON&&!isValidIncidentsGeoJSON(obj.currentIncidentsGeoJSON)||obj.layerSets&&(!Array.isArray(obj.layerSets)||obj.layerSets.some(x=>!isValidParcelsGeoJSON(x?.parcelsGeoJSON)||x.incidentsGeoJSON&&!isValidIncidentsGeoJSON(x.incidentsGeoJSON))))throw new Error('Capas de la copia inválidas.');
       if(invalidIndex >= 0) throw new Error(`La ficha ${invalidIndex+1} de la copia tiene un formato inválido. No se ha importado la copia.`);
-      if(!confirm(`¿Importar hasta ${works.length} fichas sin borrar las existentes? Los identificadores coincidentes se conservarán sin sobrescribir.`))return;
+      if(!confirm(`¿Importar hasta ${works.length} fichas sin borrar las existentes? Los conflictos más recientes se consultarán individualmente.`))return;
       await state.archiveReady;
       await state.archiveWriteQueue;
       const archive=window.PAZO_BAION_ARCHIVE;
@@ -445,6 +460,13 @@
       for(const work of works){
         if(!activeIds.has(work.id) && !existing.has(work.id) && !candidates.has(work.id)) candidates.set(work.id,work);
       }
+      let replaced=0;
+      for(const work of works){const old=existing.get(work.id);if(!old||activeIds.has(work.id)||compareWorkSnapshots(work,old)<=0)continue;
+        if(confirm(`Ficha ${work.parcel||work.id}: local ${old.savedAt||'sin fecha'} / copia ${work.savedAt||'sin fecha'}. ¿Restaurar la ficha más reciente de la copia?`)){
+          if(await archiveWorkSnapshot(work))replaced++;else warnings.push('No se pudo restaurar '+work.id);
+        }
+      }
+      if(obj.terminalOperator&&!getTerminalOperator()&&typeof obj.terminalOperator==='string')storage.set(LS.terminalOperator,obj.terminalOperator);
       let added = 0;
       if(candidates.size){
         let imported;
@@ -486,6 +508,7 @@
         }
       }
       await restoreArchiveLayers(obj,warnings);
+      renderTerminalOperator();
       if(obj.savedLists && typeof obj.savedLists === 'object'){
         const lists = storage.get(LS.lists,{...window.PAZO_BAION_DEFAULTS});
         for(const key of ['operators','tractors','sprayers','incidentTypes']){
@@ -507,7 +530,7 @@
           warnings.push('No hubo espacio para restaurar las incidencias registradas.');
       }
       renderHistory();
-      toast([`${added} fichas nuevas importadas.`,...warnings].join('\n'));
+      toast([`${added} fichas nuevas importadas; ${replaced} actualizadas.`,...warnings].join('\n'));
     }catch(err){toast('No se pudo completar la importación: '+err.message);}
     finally{state.importingArchive = false;}
   }
@@ -532,6 +555,7 @@
     state.gpsCalibrationRequest = null;
     screen.classList.add("active");
     if(screenId === "screen-map-load") renderTerminalOperator();
+    if($('lastBackup99'))$('lastBackup99').textContent='Última copia exportada: '+(storage.get('pbgps_last_backup')?dateTimeLabelFromMs(toMs(storage.get('pbgps_last_backup'))):'no consta');
     if(screenId === "screen-gps-calibration") resetGpsCalibrationUi();
     if(screenId === "screen-work-type") renderWorkTypeSelection();
     if(screenId === "screen-work"){
@@ -635,16 +659,27 @@
   function isValidParcelsGeoJSON(gj){
     if(!isFeatureCollection(gj)) return false;
     const parcels = gj.features.filter(isParcelFeature);
-    return parcels.length > 0 && parcels.every(({geometry})=>{
+    const ids=parcels.map(PBGPS99.explicitId).filter(x=>x!==null);
+    return new Set(ids).size===ids.length && parcels.length===gj.features.length && parcels.length > 0 && parcels.every(({geometry})=>{
       const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
       return Array.isArray(polygons) && polygons.length > 0 && polygons.every(rings=>
-        Array.isArray(rings) && rings.length > 0 && rings.every(isParcelRing));
+        Array.isArray(rings) && rings.length > 0 && rings.every(isParcelRing) && rings.slice(1).every((hole,i)=>hole.every(p=>pointInRing(p,polygonEdges(rings[0]))===1) && !polygonEdges(hole).some(([a,b])=>polygonEdges(rings[0]).some(([c,d])=>parcelEdgesIntersect(a,b,c,d))) && rings.slice(1,i+1).every(other=>pointInRing(hole[0],polygonEdges(other))===-1&&pointInRing(other[0],polygonEdges(hole))===-1&&!polygonEdges(hole).some(([a,b])=>polygonEdges(other).some(([c,d])=>parcelEdgesIntersect(a,b,c,d))))));
     });
   }
 
   function isValidIncidentsGeoJSON(gj){
     // La capa de incidencias puede estar vacía o contener puntos, líneas o polígonos.
-    return isFeatureCollection(gj);
+    return isFeatureCollection(gj) && gj.features.every(f=>{
+      if(f?.type!=="Feature")return false;
+      const g=f?.geometry,c=g?.coordinates;if(!g)return false;
+      if(g.type==='Point')return isMapCoordinate(c);
+      if(g.type==='MultiPoint')return Array.isArray(c)&&c.length>0&&c.every(isMapCoordinate);
+      const line=a=>Array.isArray(a)&&a.length>=2&&a.every(isMapCoordinate);
+      if(g.type==='LineString')return line(c);
+      if(g.type==='MultiLineString')return Array.isArray(c)&&c.length>0&&c.every(line);
+      if(['Polygon','MultiPolygon'].includes(g.type))return isValidParcelsGeoJSON({type:'FeatureCollection',features:[f]});
+      return false;
+    });
   }
 
   // Compatibilidad interna con versiones anteriores del código.
@@ -765,8 +800,26 @@
     }
   }
 
+  function parcelAliases(f){return Array.isArray(f?.properties?._pbgpsAliases)?f.properties._pbgpsAliases:[];}
+  function legacyParcelIdentity(f){return JSON.stringify(f?.geometry?.coordinates||[]).slice(0,180);}
+  function identityHash(f){const str=JSON.stringify(f.geometry?.coordinates||[]);let h=2166136261;for(let i=0;i<str.length;i++)h=Math.imul(h^str.charCodeAt(i),16777619);return 'pbgps-'+(h>>>0).toString(16)+'-'+str.length;}
+  function identifyParcels(gj,previous=null){
+    const old=previous?.features||[];const features=gj.features.map(f=>{
+      if(f.id!=null||f.properties?.id!=null||f.properties?.ID!=null)return f;
+      const exact=old.filter(x=>JSON.stringify(x.geometry)===JSON.stringify(f.geometry));
+      const named=old.filter(x=>String(featureName(x)).trim().toLowerCase()===String(featureName(f)).trim().toLowerCase());
+      const sameNameCount=gj.features.filter(x=>String(featureName(x)).trim().toLowerCase()===String(featureName(f)).trim().toLowerCase()).length;
+      const match=exact.length===1?exact[0]:named.length===1&&sameNameCount===1?named[0]:null;
+      const candidate=match && !exact.length && named.length===1 && !confirm(`Parcela «${featureName(f)}» con nuevo perímetro. ¿Mantener su identificador e histórico?`)?null:match;
+      const id=candidate?(PBGPS99.explicitId(candidate)||identityHash(candidate)):(f.properties?._pbgpsId||identityHash(f));
+      const aliases=[...new Set([...(Array.isArray(f.properties?._pbgpsAliases)?f.properties._pbgpsAliases:[]),legacyParcelIdentity(f),...(candidate?[legacyParcelIdentity(candidate),...(Array.isArray(candidate.properties?._pbgpsAliases)?candidate.properties._pbgpsAliases:[])]:[])])];
+      return {...f,properties:{...f.properties,_pbgpsId:id,_pbgpsAliases:aliases}};
+    });return {...gj,features};
+  }
   function setActiveLayers(gj, incidents, set=null, {restore=false,dirty=false}={}){
     if(!isValidParcelsGeoJSON(gj)) throw new Error("El conjunto no contiene parcelas válidas.");
+    gj=identifyParcels(gj);
+    if(!isValidParcelsGeoJSON(gj))throw new Error("Identificadores de parcela duplicados.");
     const pairedIncidents = isValidIncidentsGeoJSON(incidents) ? incidents : null;
     const selection = set ? {id:set.id} : {parcelsGeoJSON:gj,incidentsGeoJSON:pairedIncidents,dirty};
     if(!restore && !storage.set(LS.currentLayers,selection)){
@@ -890,7 +943,9 @@
     const existing = all.find(x => x.name.toLocaleLowerCase("es") === name.toLocaleLowerCase("es"));
     if(existing && existing.id !== state.activeLayerSetId && !confirm(`Ya existe el conjunto «${existing.name}». ¿Sustituir sus capas por las seleccionadas?`)) return;
     const id = existing?.id || (state.activeLayerSetId && !state.layersDirty ? state.activeLayerSetId : `set-${Date.now()}-${Math.random().toString(36).slice(2,9)}`);
-    const obj = {id, name, parcelsGeoJSON:state.parcelsGeoJSON,
+    const identified=identifyParcels(state.parcelsGeoJSON,existing?.parcelsGeoJSON);
+    if(!isValidParcelsGeoJSON(identified))return toast("Identificadores de parcela duplicados; no se ha guardado el conjunto.");
+    const obj = {id, name, parcelsGeoJSON:identified,
       incidentsGeoJSON:isValidIncidentsGeoJSON(state.incidentsGeoJSON) ? state.incidentsGeoJSON : EMPTY_INCIDENT_LAYER(),
       savedAt:new Date().toISOString()};
     try{
@@ -923,6 +978,7 @@
     }
     stopGpsWatch();
     state.work = null;
+    updateWakeLock();
     return true;
   }
 
@@ -989,6 +1045,7 @@
     $("incidentLayerStatus").innerHTML = `<strong>INCIDENCIAS_.geojson cargado.</strong><br>${count} incidencias importadas${count === 0 ? " (capa vacía)" : ""}.`;
   }
 
+  function safePhoto99(photo){return typeof photo==="string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(photo)?photo:null;}
   function escapeHtml(s){
     return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
   }
@@ -1322,7 +1379,7 @@
       }),
       onEachFeature: (feature, layer) => {
         const label = incidentFeatureLabel(feature);
-        layer.bindTooltip(`Importada · ${label}`, { permanent:false, direction:"top", className:"imported-incident-label" });
+        layer.bindTooltip(escapeHtml(`Importada · ${label}`), { permanent:false, direction:"top", className:"imported-incident-label" });
       }
     }).addTo(map);
   }
@@ -1463,7 +1520,7 @@
         style: { color:"#ffffff", weight:1, fillOpacity:.06, opacity:.35 }
       }).addTo(map);
       state.layers.parcelSelected = L.geoJSON(state.selectedFeature, { style: parcelStyle(true) }).addTo(map).bringToFront();
-      state.layers.parcelSelected.bindTooltip(state.selectedParcelName, { permanent:true, direction:"center", className:"parcel-label selected" });
+      state.layers.parcelSelected.bindTooltip(escapeHtml(state.selectedParcelName), { permanent:true, direction:"center", className:"parcel-label selected" });
       drawImportedIncidents(map, "parcelImportedIncidents");
       drawParcelIncidentMarkers(map);
       const b = state.layers.parcelSelected.getBounds();
@@ -1471,24 +1528,30 @@
     });
   }
 
+  function incidentMatches(i,parcel){
+    if(i.parcelLayerSetId!=null && String(i.parcelLayerSetId)!==String(state.activeLayerSetId))return false;
+    if(i.parcelId!=null && state.selectedFeature && parcel)return String(i.parcelId)===parcelIdentity(state.selectedFeature)||parcelAliases(state.selectedFeature).includes(String(i.parcelId));
+    if(i.parcelId!=null && !parcel)return !!state.parcelsGeoJSON?.features.some(f=>parcelIdentity(f)===String(i.parcelId)||parcelAliases(f).includes(String(i.parcelId)));
+    return !parcel||i.parcel===parcel;
+  }
   function drawSavedIncidentMarkers(map,key,parcel=null){
     if(!map)return;
     if(state.layers[key])state.layers[key].remove();
     state.layers[key]=L.layerGroup().addTo(map);
-    const list=storage.get(LS.incidents,[]).filter(i=>(!parcel||i.parcel===parcel)&&isValidRoutePoint(i));
+    const list=storage.get(LS.incidents,[]).filter(i=>incidentMatches(i,parcel)&&isValidRoutePoint(i));
     list.forEach(inc=>L.circleMarker([Number(inc.lat),Number(inc.lng)],{
       radius:7,color:'#fff',weight:2,fillColor:getIncidentColor(inc.type),fillOpacity:1
-    }).bindTooltip(`Registrada · ${inc.type} · ${inc.status||'—'}`).addTo(state.layers[key]));
+    }).bindTooltip(escapeHtml(`Registrada · ${inc.type} · ${inc.status||'—'}`)).addTo(state.layers[key]));
   }
 
   function drawParcelIncidentMarkers(map){
     if(state.layers.parcelIncidents) state.layers.parcelIncidents.remove();
     state.layers.parcelIncidents = L.layerGroup().addTo(map);
-    const incidents = storage.get(LS.incidents, []).filter(i => i.parcel === state.selectedParcelName && isValidRoutePoint(i));
+    const incidents = storage.get(LS.incidents, []).filter(i => incidentMatches(i,state.selectedParcelName) && isValidRoutePoint(i));
     incidents.forEach(inc => {
       L.circleMarker([inc.lat, inc.lng], {
         radius: 8, color: "#fff", weight: 2, fillColor: getIncidentColor(inc.type), fillOpacity: 1
-      }).bindTooltip(`${inc.type} · ${inc.status}`, { permanent:false }).addTo(state.layers.parcelIncidents);
+      }).bindTooltip(escapeHtml(`${inc.type} · ${inc.status}`), { permanent:false }).addTo(state.layers.parcelIncidents);
     });
   }
 
@@ -1663,6 +1726,7 @@
       stops: 0,
       gpsCalibration: calibration,
       ...(pruning ? {pruningSegments:[]} : {}),
+      routeFormat:99, routePart:1,
       pointsOriginal: [],
       pointsClean: [],
       events: [],
@@ -1682,7 +1746,7 @@
       forcedStart: forced
     };
     state.gpsCalibration = calibration;
-    if(!saveActiveSnapshot(state.work)){
+    if(!saveActiveSnapshot(state.work) || !await flushActive()){
       toast("No se puede iniciar el trabajo: el navegador no permite guardar su ficha activa.");
       state.work = null;
       return;
@@ -1720,6 +1784,7 @@
   }
 
   function setWorkStateUi(label){
+    updateWakeLock();
     const icon = $("workStateIcon");
     $("workStateLabel").textContent = label;
     if(!icon) return;
@@ -1787,6 +1852,7 @@
       $("stopWorkBtn").classList.add("hidden");
       $("continueWorkBtn").classList.remove("hidden");
       setWorkStateUi("Parado");
+      if(state.work.interruptionPending)$("workStateLabel").textContent="GPS interrumpido · confirmar al continuar";
     } else if(state.work.status === "trabajando" || (!isPruningWork(state.work) && state.work.startedAt)){
       state.work.status = "trabajando";
       $("beginWorkBtn").classList.add("hidden");
@@ -1903,6 +1969,7 @@
   async function finishWork(work, notes){
     if(state.finishingWorks.has(work.id) || workIsCompleted(work)) return;
     const now = Date.now();
+    if(!resolveInterruption(work,now))return;
     state.finishingWorks.set(work.id,now);
     work.pendingFinishAt = now;
     work.pendingFinishNotes = notes;
@@ -1927,7 +1994,7 @@
           updateLiveStats();
         }
       }
-      await saveFinishedWork(work);
+      if(!await saveFinishedWork(work)){storageWarning("Cierre no confirmado");return;}
       if(document.querySelector("#screen-history.active")) renderHistory();
       const viewingWork = document.querySelector("#screen-work.active") || document.querySelector("#screen-report.active");
       if(state.work === work && viewingWork && (!state.reportWork || state.reportWork.id === work.id)){
@@ -1991,7 +2058,7 @@
     (w.segments || []).forEach(seg => { push(seg.startAt); push(seg.endAt); });
     (w.stopLog || []).forEach(stop => { push(stop.at); push(stop.resumedAt); });
     (w.events || []).forEach(ev => push(eventMs(ev)));
-    (w.pointsOriginal || []).forEach(pt => push(pt.time));
+    (w.pointsOriginal || []).forEach(pt => {if(w.routeFormat!==99||pt.quality==="valido")push(pt.time);});
     (w.pointsClean || []).forEach(pt => push(pt.time));
     return times.length ? Math.max(...times) : null;
   }
@@ -2073,7 +2140,10 @@
       start = toMs(start); end = toMs(end);
       if(!start || !end || end < start) return;
       const interruption = ev?.excludedFromStoppedTime || /interrupci[oó]n|reapertura|cambio de parcela\/conjunto/i.test(stopReasonFromEvent(ev));
-      const ms = interruption ? 0 : Math.max(0, end - start);
+      const confirmed=Number.isFinite(ev?.technicalWorkedMs);
+      const worked=confirmed?Math.min(end-start,ev.technicalWorkedMs):0;
+      if(confirmed)activeMs+=worked;
+      const ms = interruption && !confirmed ? 0 : Math.max(0, end - start - worked);
       stoppedMs += ms;
       stops.push({
         id: "stop-evt-" + start + "-" + stops.length,
@@ -2085,7 +2155,8 @@
         resumedAt: end,
         resumedLabel: timeLabelFromMs(end),
         stoppedMs: ms,
-        excludedFromStoppedTime: interruption
+        technicalWorkedMs:worked,
+        excludedFromStoppedTime: interruption && !confirmed
       });
     };
 
@@ -2417,7 +2488,7 @@
         state.currentPos = p;
         drawCurrentPosition(p);
       }catch(err){
-        p = state.work === work ? previous : null;
+        p = state.work === work && freshPosition(previous) ? previous : null;
       }
     }
     return p;
@@ -2441,6 +2512,7 @@
     w.status = "parado";
     w.pausedAt = last;
     w.suspensionDetected = true;
+    if(/interrupci[oó]n|reapertura|recuperaci[oó]n/i.test(reason))w.interruptionPending = {start:last, reason};
     w.events = w.events || [];
     const evId = `ev-interrupcion-${last}`;
     if(!w.events.some(ev => ev.id === evId)) w.events.push({
@@ -2470,11 +2542,13 @@
       closeInterruptedWork(work,cutoff,reason);
       work.pruningCheckpointAt = cutoff;
       persistActiveWork();
+      updateWakeLock();
       if(document.querySelector("#screen-work.active")) prepareWorkScreenFromState();
       return;
     }
     closeInterruptedWork(state.work, state.finishingWorks.get(state.work.id) ?? at, reason);
     stopGpsWatch();
+    updateWakeLock();
     persistActiveWork();
     if(document.querySelector("#screen-work.active")) prepareWorkScreenFromState();
   }
@@ -2483,17 +2557,38 @@
     if(state.work?.status === "trabajando" && state.lastHeartbeatAt && now - state.lastHeartbeatAt > 45000){
       suspendCurrentWork(isPruningWork(state.work) ? "Interrupción del reloj de poda" : "Interrupción de seguimiento GPS",state.lastHeartbeatAt);
     }
+    if(state.work?.status === "trabajando" && !isPruningWork(state.work) && now-(state.work.lastGpsAt||state.work.startedAt||now)>45000)suspendCurrentWork("Interrupción de señal GPS",state.work.lastGpsAt||state.work.startedAt);
     state.lastHeartbeatAt = now;
   }
 
+  function storageWarning(err){
+    console.error('Error de almacenamiento',err);state.storageFailed=true;
+    $('storageWarning99').hidden=false;
+  }
   function saveActiveSnapshot(work){
-    const previous = getActiveRecord(work.id);
-    if(previous && (workIsCompleted(previous) && !workIsCompleted(work) ||
-      work.savedAt && previous.savedAt && toMs(work.savedAt) < toMs(previous.savedAt))) return false;
-    const savedAt = new Date().toISOString();
-    if(!storage.set(LS.activeRecord+work.id,{...work,savedAt})) return false;
-    work.savedAt = savedAt;
+    const previous=getActiveRecord(work.id);
+    if(previous && (workIsCompleted(previous) && !workIsCompleted(work) || work.savedAt && previous.savedAt && toMs(work.savedAt)<toMs(previous.savedAt)))return false;
+    work.savedAt=new Date().toISOString();
+    const snap=clonePlain(work);
+    if(snap.routeFormat===99)delete snap.routeSections;
+    state.activeCache.set(work.id,snap);
+    if(!state.activeReady){
+      const ok=storage.set(LS.activeRecord+work.id,snap);if(!ok)storageWarning('Sin almacenamiento local');return ok;
+    }
+    state.activeQueue=state.activeQueue.catch(()=>{}).then(async()=>{
+      try{await PBGPS99.active.put(snap); const local=storage.get(LS.activeRecord+snap.id);if(local&&compareWorkSnapshots(local,snap)<=0)storage.remove(LS.activeRecord+snap.id);}
+      catch(err){storageWarning(err);storage.set(LS.activeRecord+snap.id,snap);throw err;}
+    });
+    // Evita rechazos sin gestionar; las acciones críticas esperan la misma cola.
+    state.activeQueue.catch(()=>{});
     return true;
+  }
+  async function flushActive(){try{await state.activeQueue;return state.activeReady || !!state.work&&!!storage.get(LS.activeRecord+state.work.id);}catch{return false;}}
+  async function initActiveJournal(){
+    try{const rows=await PBGPS99.active.getAll(); for(const w of rows)if(isWorkRecord(w))state.activeCache.set(w.id,w);else storageWarning('Ficha activa inválida conservada');
+      state.activeReady=true;
+      for(const w of getActiveRecords()) {await PBGPS99.active.put(w);state.activeCache.set(w.id,w);const local=storage.get(LS.activeRecord+w.id);if(local&&compareWorkSnapshots(local,w)<=0)storage.remove(LS.activeRecord+w.id);}
+    }catch(err){storageWarning(err);}
   }
 
   function persistActiveWork(){
@@ -2531,6 +2626,8 @@
       if(state.work !== work || work.status !== "preparado" || state.finishingWorks.has(work.id)) return;
       state.work.status = "trabajando";
       state.work.startedAt = now;
+      state.lastHeartbeatAt=Date.now();
+      state.work.lastGpsAt=now;
       state.work.lastSegmentAt = now;
       if(isPruningWork(work)){
         work.pruningCheckpointAt = now;
@@ -2539,7 +2636,7 @@
       state.work.nextWindPromptAt = shouldTrackWindForWork(state.work) ? now : null;
       ensureTimeline(state.work);
       openWorkSegment(now);
-      addEvent("Comienzo", "Punto inicial", "Inicio del trabajo", p, now);
+      addEvent("Comienzo", "Punto inicial", "Inicio del trabajo", p&&classifyPoint(p,null)==="valido"?p:null, now);
       if(p){
         state.currentPos = p;
         appendGpsPointToWork(p, true);
@@ -2745,7 +2842,10 @@
     }
     if(stats.latestReading){
       const dir = stats.latestReading.directionDeg !== null && stats.latestReading.directionDeg !== undefined && Number.isFinite(Number(stats.latestReading.directionDeg)) ? ` · ${windDirectionText(stats.latestReading.directionDeg).split(" ")[0]}` : "";
-      el.textContent = `${formatWind(stats.latestReading.kmh)}${dir}`;
+      const stale=last?.status!=="ok" || Date.now()-toMs(stats.latestReading.at)>WIND_INTERVAL_MS+60000;
+      if(stale)el.classList.remove("wind-green","wind-red");
+      if(stale)el.classList.add("wind-amber");
+      el.textContent = `${formatWind(stats.latestReading.kmh)}${dir} · ${stats.latestReading.timeLabel||"—"} · ${stale?"Sin actualizar":"Estimación"}`;
     } else {
       el.textContent = "Pendiente";
     }
@@ -2788,7 +2888,7 @@
     if(workIsCompleted(work)) return;
     work.windReadings = work.windReadings || [];
     work.windReadings.push(reading);
-    work.nextWindPromptAt = Date.now() + WIND_INTERVAL_MS;
+    work.nextWindPromptAt = Date.now() + (reading.status=== "error" ? 120000 : WIND_INTERVAL_MS);
     if(state.work !== work) return;
     updateWindUi();
     if(state.maps.work) drawWindArrows(state.maps.work, work.windReadings, "workWindArrows");
@@ -2902,10 +3002,12 @@
   }
 
   function classifyPoint(p, prev){
+    if(!isValidRoutePoint(p)||!Number.isFinite(p.accuracy)||p.accuracy<0||!Number.isFinite(p.time)||Math.abs(Date.now()-p.time)>30000)return "descartado";
     const acc = p.accuracy ?? Infinity;
     if(acc > 25) return "descartado";
     if(acc > 15) return "dudoso";
     if(prev){
+      if(p.time<=prev.time)return "descartado";
       const dt = Math.max(1, (p.time - prev.time)/1000);
       const vKmh = haversine(prev,p)/dt*3.6;
       if(vKmh > 18) return "descartado";
@@ -2932,7 +3034,7 @@
   function ensureStartEventHasPosition(p){
     if(!state.work || !p) return;
     const ev = (state.work.events || []).find(e => e.type === "Comienzo");
-    if(ev && (!isFinite(Number(ev.lat)) || !isFinite(Number(ev.lng)))){
+    if(ev && !isValidRoutePoint(ev) && (p.routePart==null||p.routePart===1)){
       ev.lat = p.lat;
       ev.lng = p.lng;
       ev.accuracy = p.accuracy || null;
@@ -2942,18 +3044,23 @@
   function appendGpsPointToWork(p, force=false){
     if(!state.work || !p) return null;
     ensureTimeline(state.work);
-    const prevClean = state.work.pointsClean.at(-1);
-    const cls = force ? "valido" : classifyPoint(p, prevClean);
+    const w=state.work;
+    const last=w.pointsClean.at(-1);
+    if(w.routeFormat!==99){w.routeFormat=99;w.routePart=1;}
+    if(last && last.routePart===w.routePart && p.time-last.time>45000)w.routePart++;
+    p={...p,routePart:w.routePart};
+    const prevClean = last?.routePart===p.routePart ? last:null;
+    const cls = classifyPoint(p, prevClean);
     state.work.pointsOriginal.push({...p, quality: cls});
-    if(isFinite(Number(p.time))) state.work.lastGpsAt = p.time;
+    if(cls==="valido")state.work.lastGpsAt=p.time;
     const st = state.work.gpsStats;
-    st.best = Math.min(st.best, p.accuracy);
+    if(Number.isFinite(p.accuracy)){st.best = Math.min(st.best, p.accuracy);
     st.worst = Math.max(st.worst, p.accuracy);
-    st.sum += p.accuracy; st.count += 1;
+    st.sum += p.accuracy; st.count += 1;}
     if(cls === "dudoso") st.doubtful += 1;
     if(cls === "descartado") st.discarded += 1;
 
-    if(cls !== "descartado"){
+    if(cls === "valido"){
       if(prevClean){
         const d = haversine(prevClean, p);
         if(force || d >= 1.5){
@@ -2983,13 +3090,14 @@
     const spd = liveSpeedKmhFromPosition(p);
     $("liveSpeed").textContent = spd.toFixed(1).replace(".", ",");
 
+    if(!isValidRoutePoint(p))return;
     if(!state.work || state.work.status !== "trabajando") {
       drawCurrentPosition(p);
       return;
     }
 
     appendGpsPointToWork(p);
-    updateRouteLayers();
+    if(!state.lastRouteDraw||Date.now()-state.lastRouteDraw>=1000){state.lastRouteDraw=Date.now();updateRouteLayers();}
     updateLiveStats();
     persistActiveWork();
   }
@@ -3017,7 +3125,7 @@
       const color={green:"#2e8b4c", amber:"#ba8a19", red:"#b83e35"}[windAlertLevel(r.kmh)]||"#777";
       const html=`<span class="pbgps-wind-arrow" style="color:${color};transform:rotate(${direction}deg)">↑</span>`;
       L.marker([Number(r.lat),Number(r.lng)],{icon:L.divIcon({html,className:"pbgps-wind-pin",iconSize:[30,30],iconAnchor:[15,15]})})
-        .bindTooltip(`Viento modelizado ${formatWind(r.kmh)} · dirección desde ${windDirectionText(r.directionDeg)} · ${r.timeLabel || ""}`,{permanent:false})
+        .bindTooltip(escapeHtml(`Viento modelizado ${formatWind(r.kmh)} · dirección desde ${windDirectionText(r.directionDeg)} · ${r.timeLabel || ""}`),{permanent:false})
         .addTo(group);
     });
     state.layers[key]=group;
@@ -3027,8 +3135,8 @@
     const map = state.maps.work;
     if(!map || !state.work) return;
     if(state.layers.workRoute) state.layers.workRoute.remove();
-    const pts = state.work.pointsClean.map(p => [p.lat,p.lng]);
-    if(pts.length > 1){
+    const pts = PBGPS99.splitRoute(state.work.pointsClean).filter(a=>a.length>1).map(a=>a.map(p=>[p.lat,p.lng]));
+    if(pts.length){
       state.layers.workRoute = L.polyline(pts, { color:"#1f7ed0", weight:5, opacity:.95 }).addTo(map);
     }
     if(!isPruningWork(state.work)) drawCurrentPosition(state.currentPos);
@@ -3046,14 +3154,14 @@
       if(!isValidRoutePoint(ev)) return;
       const color = ev.type === "Comienzo" ? "#2f7d44" : ev.type.includes("Fin") ? "#a8483a" : "#c47b32";
       L.circleMarker([ev.lat, ev.lng], { radius:9, color:"#fff", weight:3, fillColor:color, fillOpacity:1 })
-        .bindTooltip(ev.label, { permanent:false })
+        .bindTooltip(escapeHtml(ev.label), { permanent:false })
         .addTo(state.layers.workEvents);
     });
     (state.work?.incidents || []).forEach(inc => {
       if(!isValidRoutePoint(inc)) return;
       const color = getIncidentColor(inc.type);
       L.circleMarker([inc.lat, inc.lng], { radius:8, color:"#fff", weight:2, fillColor:color, fillOpacity:1 })
-        .bindTooltip(inc.type, { permanent:false })
+        .bindTooltip(escapeHtml(inc.type), { permanent:false })
         .addTo(state.layers.workEvents);
     });
   }
@@ -3123,6 +3231,7 @@
     state.work.currentStopId = stop.id;
     state.work.status = "parado";
     state.work.pausedAt = now;
+    stopGpsWatch();
 
     $("stopWorkBtn").classList.add("hidden");
     $("continueWorkBtn").classList.remove("hidden");
@@ -3134,20 +3243,35 @@
     upsertPendingWorkInHistory();
   }
 
+  function resolveInterruption(work,end){
+    const gap=work.interruptionPending;if(!gap)return true;
+    const duration=Math.max(0,end-gap.start);const minutes=duration/60000;
+    const answer=prompt(`Seguimiento interrumpido durante ${minutes.toFixed(1)} min. Indica los minutos trabajados (0 = pausa; T = todo; cancelar = sin confirmar).`,'');
+    if(answer===null)return false;
+    const active=answer.trim().toUpperCase()==='T'?duration:Number(answer.replace(',','.'))*60000;
+    if(!answer.trim()||!Number.isFinite(active)||active<0||active>duration){toast('Tiempo no válido.');return false;}
+    const ev=(work.events||[]).find(e=>e.id===`ev-interrupcion-${gap.start}`);
+    if(ev){ev.technicalWorkedMs=active;ev.technicalDurationMs=duration;ev.notes=`Interrupción técnica: ${fmtTime(active)} trabajados sin GPS; ${fmtTime(duration-active)} de pausa.`;}
+    (work.technicalInterruptions ||= []).push({...gap,end,workedMs:active});delete work.interruptionPending;return true;
+  }
   async function continueWork(){
     const work = state.work;
     if(!work || work.status !== "parado" || state.finishingWorks.has(work.id) || state.importingArchive) return;
-    startGpsWatch();
     const now = Date.now();
+    if(!resolveInterruption(work,now))return;
+    startGpsWatch();
     const p = await resolveEventPosition(work);
     if(state.work !== work || work.status !== "parado" || state.finishingWorks.has(work.id)) return;
     const previousStop = markCurrentStopResumed(now);
     if(state.work.pausedAt && !(isPruningWork(state.work) && previousStop?.excludedFromStoppedTime)){
       state.work.stoppedMs = (state.work.stoppedMs || 0) + Math.max(0, now - state.work.pausedAt);
     }
+    work.routePart=(work.routePart||0)+1;work.routeFormat=99;
     addEvent("Continuar", "Reanudación", "Continúa el trabajo", p, now);
     state.work.status = "trabajando";
     state.work.pausedAt = null;
+    state.lastHeartbeatAt=Date.now();
+    work.lastGpsAt=Date.now();
     if(isPruningWork(work)){
       work.pruningCheckpointAt = now;
       state.lastHeartbeatAt = now;
@@ -3379,19 +3503,21 @@
       .bindTooltip(label).addTo(layer);
   }
 
-  function storePruningSegments(segments){
+  async function storePruningSegments(segments){
     const previous = state.work.pruningSegments;
+    (state.work.pruningChanges ||= []).push({at:Date.now(),before:clonePlain(previous||[]),after:clonePlain(segments)});
     state.work.pruningSegments = segments;
-    if(saveActiveSnapshot(state.work)) return true;
+    if(saveActiveSnapshot(state.work) && await flushActive()) return true;
+    state.work.pruningChanges.pop();
     if(previous === undefined) delete state.work.pruningSegments;
     else state.work.pruningSegments = previous;
     toast("No se pudo guardar el tramo de poda. Comprueba el almacenamiento y vuelve a intentarlo.");
     return false;
   }
 
-  function markPruningPoint(point){
+  async function markPruningPoint(point){
     const editor = state.pruningEditor;
-    if(!editor || editor.selecting || state.savingPruning || state.work?.id !== editor.workId || !isMapCoordinate(point)) return;
+    if(!editor || editor.selecting || state.pruningWritePending || state.savingPruning || state.work?.id !== editor.workId || !isMapCoordinate(point)) return;
     if(!editor.start){
       const inside = pruningParcelBoundaries(editor.parcel.geometry).some(rings=>pointInPruningParcel(point,rings));
       if(!inside) return toast("Marca el comienzo dentro de la parcela.");
@@ -3408,21 +3534,25 @@
     const segment = original
       ? {...original,properties:{...original.properties,editedAt:Date.now()},geometry:{type:"LineString",coordinates:points}}
       : {type:"Feature",properties:{...editor.context,markedAt:Date.now()},geometry:{type:"LineString",coordinates:points}};
+    const duplicate=pruningSegments(state.work).some(item=>item!==original && (item.geometry.coordinates.every((p,i)=>haversine({lng:p[0],lat:p[1]},{lng:points[i][0],lat:points[i][1]})<=1.5) || item.geometry.coordinates.every((p,i)=>haversine({lng:p[0],lat:p[1]},{lng:points[1-i][0],lat:points[1-i][1]})<=1.5)));
+    if(duplicate&&!confirm("Posible tramo duplicado. ¿Marcar igualmente?"))return;
     const segments = original ? state.work.pruningSegments.map(item=>item===original ? segment : item)
       : [...(state.work.pruningSegments || []),segment];
-    if(!storePruningSegments(segments)) return;
+    if(state.pruningWritePending)return;state.pruningWritePending=true;
+    try{if(!await storePruningSegments(segments))return;}finally{state.pruningWritePending=false;}
     editor.editingIndex = null;
     editor.start = null;
     updatePruningEditor();
   }
 
-  function removePruningSegment(){
+  async function removePruningSegment(){
     const editor = state.pruningEditor;
     const work = state.work;
     if(!editor?.selecting || editor.selected===null || work?.id!==editor.workId || state.savingPruning) return;
     const segment = pruningSegments(work)[editor.selected];
     if(!segment || !confirm("¿Quitar el tramo de poda seleccionado?")) return;
-    if(!storePruningSegments(work.pruningSegments.filter(item=>item!==segment))) return;
+    if(state.pruningWritePending)return;state.pruningWritePending=true;
+    try{if(!await storePruningSegments(work.pruningSegments.filter(item=>item!==segment)))return;}finally{state.pruningWritePending=false;}
     editor.selected = null;
     editor.selecting = false;
     updatePruningEditor();
@@ -3491,7 +3621,7 @@
   async function savePruningParcel(completed){
     const editor = state.pruningEditor;
     const work = state.work;
-    if(state.savingPruning || !isPruningWork(work) || workIsCompleted(work) ||
+    if(state.pruningWritePending || state.savingPruning || !isPruningWork(work) || workIsCompleted(work) ||
         (editor && (editor.workId!==work.id || editor.start || editor.selecting))) return;
     if(completed && !(pruningSegments(work).length || pruningZones(work).length)) return;
     if(completed && !confirm(`¿Confirmas que toda la parcela «${work.parcel}» está podada?`)) return;
@@ -3499,6 +3629,7 @@
     updatePruningEditor();
     try{
       const at = editor?.finishAt || Date.now();
+      if(work.interruptionPending && !resolveInterruption(work,at))return;
       const snapshot = closePruningVisit(clonePlain(work),at,completed,editor?.context || pruningContext(work,at));
       if(!await archiveWorkSnapshot(snapshot)){
         toast("No se pudo archivar el avance. La ficha activa se conserva para volver a intentarlo.");
@@ -3530,7 +3661,14 @@
     updateWindUi();
   }
 
+  async function updateWakeLock(){
+    const desired=state.work?.status==='trabajando'&&!document.hidden;
+    if(!desired){if(state.wakeLock){const lock=state.wakeLock;state.wakeLock=null;await lock.release().catch(()=>{});}return;}
+    if(state.wakeLock||state.wakePending||!navigator.wakeLock)return;
+    state.wakePending=true;try{const lock=await navigator.wakeLock.request('screen');if(state.work?.status!=='trabajando'||document.hidden){await lock.release();return;}state.wakeLock=lock;lock.addEventListener('release',()=>{if(state.wakeLock===lock)state.wakeLock=null;});}catch{}finally{state.wakePending=false;}
+  }
   function tick(){
+    if(!state.wakeAttempt||Date.now()-state.wakeAttempt>15000){state.wakeAttempt=Date.now();updateWakeLock();}
     const now = Date.now();
     checkExecutionGap(now);
     if(state.work){
@@ -3613,15 +3751,12 @@
   }
 
   async function archiveWorkSnapshot(work){
-    const snap = serializeWork(work);
-    if(writeLocalWork(snap)){
-      state.historyCache=historyWithSnapshot(snap);
-      queueArchiveWrite(snap);
-      return true;
-    }
-    if(!await queueArchiveWrite(snap)) return false;
-    state.historyCache=historyWithSnapshot(snap);
-    return true;
+    const snap=serializeWork(work);
+    await state.activeQueue.catch(()=>{});
+    const durable=await queueArchiveWrite(snap);
+    if(durable){state.historyCache=historyWithSnapshot(snap);writeLocalWork(snap);return true;}
+    if(writeLocalWork(snap)){state.historyCache=historyWithSnapshot(snap);return true;}
+    storageWarning('No se pudo archivar');return false;
   }
 
   function saveHistorySnapshot(work,savedAt=new Date().toISOString()){
@@ -3731,7 +3866,7 @@
   }
 
   function freshPosition(p){
-    return p && p.time && (Date.now() - p.time) < 120000;
+    return p && isValidRoutePoint(p) && Number.isFinite(p.time) && Math.abs(Date.now()-p.time)<=30000;
   }
 
   async function compressPhoto(file){
@@ -3787,6 +3922,7 @@
         at: new Date().toISOString(),
         timeLabel: new Date().toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}),
         parcel: state.selectedParcelName || "Sin parcela",
+        parcelId:$("incidentModal").dataset.context==="work"?state.work?.parcelId:parcelIdentity(state.selectedFeature), parcelLayerSetId:$("incidentModal").dataset.context==="work"?state.work?.parcelLayerSetId:state.activeLayerSetId,
         type: $("incidentType").value,
         status: $("incidentStatus").value,
         notes: $("incidentNotes").value.trim(),
@@ -3802,7 +3938,7 @@
       if(belongsToWork){
         state.work.incidents = state.work.incidents || [];
         state.work.incidents.push(inc);
-        if(!saveActiveSnapshot(state.work)){
+        if(!saveActiveSnapshot(state.work) || !await flushActive()){
           state.work.incidents.pop();
           toast("No se pudo guardar la incidencia dentro del trabajo activo. No se ha confirmado su guardado.");
           return;
@@ -3859,8 +3995,8 @@
     if(!w) return [];
     w.pointsClean = cleanRoutePoints(w.pointsClean);
     w.pointsOriginal = cleanRoutePoints(w.pointsOriginal);
-    if(w.pointsClean.length > 1) return w.pointsClean;
-    const usableOriginal = w.pointsOriginal.filter(p => p.quality !== "descartado");
+    if(w.routeFormat===99 || w.pointsClean.length > 1) return w.pointsClean;
+    const usableOriginal = w.pointsOriginal.filter(p => p.quality === "valido");
     if(usableOriginal.length > 1){
       w.pointsClean = downsamplePoints(usableOriginal, 1600);
       w.routeRebuiltFromOriginal = true;
@@ -3887,6 +4023,7 @@
       w.status = "finalizado";
       freezeFinalSnapshot(w);
     }
+    if(w.routeFormat===99)w.routeSections=routeSections(w);
     w.reportOrigin = origin;
     return w;
   }
@@ -3920,7 +4057,7 @@
 
   function parcelIdentity(feature){
     if(!feature) return "";
-    const explicit = feature.id ?? feature.properties?.id ?? feature.properties?.ID;
+    const explicit = PBGPS99.explicitId(feature);
     return explicit !== undefined && explicit !== null ? String(explicit) : JSON.stringify(feature.geometry?.coordinates || []).slice(0,180);
   }
 
@@ -3928,7 +4065,10 @@
     if(!feature) return false;
     const identity = parcelIdentity(feature);
     if(work.parcelLayerSetId != null && String(work.parcelLayerSetId) !== String(layerSetId)) return false;
-    if(work.parcelId != null && String(work.parcelId) !== identity) return false;
+    const aliases=Array.isArray(feature.properties?._pbgpsAliases)?feature.properties._pbgpsAliases:[];
+    if(work.parcelId != null && String(work.parcelId) !== identity && !aliases.includes(String(work.parcelId))) return false;
+    if(work.parcelLayerSetId!=null && work.parcelId!=null && (PBGPS99.explicitId(feature)===String(work.parcelId)||aliases.includes(String(work.parcelId))))return state.parcelsGeoJSON?.features.filter(f=>parcelIdentity(f)===identity).length===1;
+    if(work.parcelLayerSetId==null && String(work.parcelId||'').startsWith('pbgps-') && identity===String(work.parcelId))return true;
     const geometry = JSON.stringify(feature.geometry?.coordinates || []);
     if(work.parcelFeature?.geometry) return JSON.stringify(work.parcelFeature.geometry.coordinates) === geometry;
     const matches = matchingWorkParcels(work,state.parcelsGeoJSON);
@@ -3939,8 +4079,8 @@
     if(!work?.parcel || !Array.isArray(layers?.features)) return [];
     const name = String(work.parcel).trim().toLocaleLowerCase('es');
     return layers.features.filter(feature=>isParcelFeature(feature) &&
-      String(featureName(feature)).trim().toLocaleLowerCase('es') === name &&
-      (work.parcelId == null || parcelIdentity(feature) === String(work.parcelId)));
+      (work.parcelId != null && (PBGPS99.explicitId(feature)===String(work.parcelId) || parcelAliases(feature).includes(String(work.parcelId))) || String(featureName(feature)).trim().toLocaleLowerCase('es') === name &&
+      (work.parcelId == null || parcelIdentity(feature) === String(work.parcelId) || parcelAliases(feature).includes(String(work.parcelId)))));
   }
 
   function resolveWorkParcel(work){
@@ -4010,7 +4150,11 @@
     };
     const tl=workTimeline(w,reportClock(w),{includeOpen:true});
     (tl.segments||[]).forEach(seg=>split(seg.startAt,seg.endAt,"active"));
-    (tl.stops||[]).forEach(st=>split(st.at,st.resumedAt,"stopped",!!st.excludedFromStoppedTime));
+    (tl.stops||[]).forEach(st=>{if(st.technicalWorkedMs){
+      // Solo se conoce la duración declarada, no su distribución dentro del intervalo.
+      add(toMs(st.at),"active",st.technicalWorkedMs);
+      if(st.stoppedMs)add(toMs(st.at),"stopped",st.stoppedMs);
+    }else split(st.at,st.resumedAt,"stopped",!!st.excludedFromStoppedTime);});
     return [...daily.values()].sort((a,b)=>a.date.localeCompare(b.date));
   }
 
@@ -4384,6 +4528,8 @@
     let geoNotices=reportGeoWarning(w).map(t=>`<div class="report-warning"><strong>Fiabilidad geográfica:</strong> ${escapeHtml(t)}</div>`).join('');
     const routePoints = recoverRouteForReport(w);
     let out = "";
+    for(const gap of (w.technicalInterruptions||[]))out+=`<div class="report-warning">Interrupción técnica: ${fmtTime(gap.end-gap.start)} · trabajo sin GPS: ${fmtTime(gap.workedMs)}</div>`;
+    if(w.interruptionPending)out+=`<div class="report-warning">Interrupción técnica pendiente de confirmar.</div>`;
     if((w.distanceM || 0) > 20 && routePoints.length < 2){
       out += `<div class="report-warning"><strong>Ruta no disponible:</strong> hay distancia registrada, pero no hay puntos GPS suficientes para dibujar el recorrido.</div>`;
     } else if(w.routeRebuiltFromOriginal){
@@ -4469,7 +4615,7 @@
 
     const eventRows = (w.events || []).map(ev => `<div class="report-event"><strong>${escapeHtml(ev.type || "Evento")}</strong><span>${escapeHtml(ev.timeLabel || timeLabelHMS(eventMs(ev)))} · ${escapeHtml(ev.label || "—")}</span><small>GPS ${formatMeters(ev.accuracy)}${ev.notes ? " · " + escapeHtml(ev.notes) : ""}</small></div>`).join("");
 
-    const incidentRows = (w.incidents || []).map(i => `<div class="report-event"><strong>${escapeHtml(i.type || "Incidencia")}</strong><span>${escapeHtml(i.timeLabel || "—")} · ${escapeHtml(i.status || "—")}</span><small>GPS ${formatMeters(i.accuracy)}${i.gpsMissing ? " · Sin coordenada" : ""}${i.notes ? " · " + escapeHtml(i.notes) : ""}</small>${i.photo ? `<img class="incident-thumb" src="${i.photo}" alt="Foto incidencia" />` : ""}</div>`).join("");
+    const incidentRows = (w.incidents || []).map(i => `<div class="report-event"><strong>${escapeHtml(i.type || "Incidencia")}</strong><span>${escapeHtml(i.timeLabel || "—")} · ${escapeHtml(i.status || "—")}</span><small>GPS ${formatMeters(i.accuracy)}${i.gpsMissing ? " · Sin coordenada" : ""}${i.notes ? " · " + escapeHtml(i.notes) : ""}</small>${safePhoto99(i.photo) ? `<img class="incident-thumb" src="${safePhoto99(i.photo)}" alt="Foto incidencia" />` : ""}</div>`).join("");
 
     const windRows = (w.windReadings || []).map(r => {
       if(r.status === "error"){
@@ -4618,7 +4764,7 @@
 
   function renderReportIncidents(w){
     const incidents = w.incidents || [];
-    const rows = incidents.map(i => `<div class="report-event"><strong>${escapeHtml(i.type)}</strong><span>${escapeHtml(i.timeLabel || "—")} · ${escapeHtml(i.status || "—")}</span><small>GPS ${formatMeters(i.accuracy)}${i.gpsMissing ? " · Sin coordenada" : ""}${i.notes ? " · " + escapeHtml(i.notes) : ""}</small>${i.photo ? `<img class="incident-thumb" src="${i.photo}" alt="Foto incidencia" />` : ""}</div>`).join("");
+    const rows = incidents.map(i => `<div class="report-event"><strong>${escapeHtml(i.type)}</strong><span>${escapeHtml(i.timeLabel || "—")} · ${escapeHtml(i.status || "—")}</span><small>GPS ${formatMeters(i.accuracy)}${i.gpsMissing ? " · Sin coordenada" : ""}${i.notes ? " · " + escapeHtml(i.notes) : ""}</small>${safePhoto99(i.photo) ? `<img class="incident-thumb" src="${safePhoto99(i.photo)}" alt="Foto incidencia" />` : ""}</div>`).join("");
     $("reportContent").innerHTML = `<div class="scroll-box report-visual"><div class="report-section-title">Incidencias</div>${rows || reportEmpty("Sin incidencias registradas.")}</div>`;
   }
 
@@ -4747,21 +4893,21 @@
       features: [{
         type: "Feature",
         properties: { parcela: w.parcel, trabajo: w.type, inicio: w.startedAt, fin: w.finishedAt, version: VERSION },
-        geometry: { type: "LineString", coordinates: (w.pointsClean || []).map(p => [p.lng, p.lat]) }
+        geometry: { type: "MultiLineString", coordinates: routeSections(w).filter(a=>a.length>1).map(a=>a.map(p=>[p.lng,p.lat])) }
       }]
     };
     downloadBlob(safeFilename(w, "ruta", "geojson"), JSON.stringify(gj, null, 2), "application/geo+json");
   }
 
   function exportRouteGPX(w){
-    const pts = (w.pointsClean || []).map(p => `<trkpt lat="${p.lat}" lon="${p.lng}"><time>${new Date(p.time).toISOString()}</time></trkpt>`).join("");
-    const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Pazo Baion GPS"><trk><name>${escapeXml(w.parcel)} - ${escapeXml(w.type)}</name><trkseg>${pts}</trkseg></trk></gpx>`;
+    const pts = routeSections(w).map(a=>`<trkseg>${a.map(p=>`<trkpt lat="${p.lat}" lon="${p.lng}">${toMs(p.time)?`<time>${new Date(toMs(p.time)).toISOString()}</time>`:""}</trkpt>`).join("")}</trkseg>`).join("");
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Pazo Baion GPS"><trk><name>${escapeXml(w.parcel)} - ${escapeXml(w.type)}</name>${pts}</trk></gpx>`;
     downloadBlob(safeFilename(w, "ruta", "gpx"), gpx, "application/gpx+xml");
   }
 
   function exportRouteKML(w){
-    const coords = (w.pointsClean || []).map(p => `${p.lng},${p.lat},0`).join(" ");
-    const kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>${escapeXml(w.parcel)} - ${escapeXml(w.type)}</name><LineString><coordinates>${coords}</coordinates></LineString></Placemark></Document></kml>`;
+    const coords = routeSections(w).filter(a=>a.length>1).map(a=>`<LineString><coordinates>${a.map(p=>`${p.lng},${p.lat},0`).join(" ")}</coordinates></LineString>`).join("");
+    const kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>${escapeXml(w.parcel)} - ${escapeXml(w.type)}</name><MultiGeometry>${coords}</MultiGeometry></Placemark></Document></kml>`;
     downloadBlob(safeFilename(w, "ruta", "kml"), kml, "application/vnd.google-earth.kml+xml");
   }
 
@@ -4810,7 +4956,8 @@
 
   function gpsWarningsTextList(w){
     const gps = w?.gpsStats || {};
-    const out = [];
+    const out = (w?.technicalInterruptions||[]).map(g=>`Interrupción técnica: ${fmtTime(g.end-g.start)}; trabajo sin GPS: ${fmtTime(g.workedMs)}`);
+    if(w?.interruptionPending)out.push("Interrupción técnica pendiente de confirmar");
     if((w?.distanceM || 0) > 20 && recoverRouteForReport(w).length < 2) out.push("distancia registrada sin puntos GPS suficientes para dibujar recorrido");
     if(w?.routeRebuiltFromOriginal) out.push("ruta reconstruida desde puntos GPS originales");
     if(w?.routeRebuiltFromEvents) out.push("ruta reconstruida desde eventos GPS");
@@ -4903,7 +5050,8 @@
   }
 
   function routeSvgForPrint(w){
-    const route = recoverRouteForReport(w).filter(isValidRoutePoint);
+    const routeParts=routeSections(w);
+    const route = routeParts.flat().filter(isValidRoutePoint);
     const pruning = isPruningWork(w);
     const parcelPts = featureCoordinatePairs(w?.parcelFeature || (!pruning && resolveWorkParcel(w)));
     const zones = pruningZones(w).map(featureCoordinatePairs);
@@ -4923,7 +5071,7 @@
       return [x,y];
     };
     const projectLine = points => points.map(p=>project(p).map(n=>n.toFixed(1)).join(",")).join(" ");
-    const routeLine = route.length > 1 ? projectLine(route) : "";
+    const routeLines = routeParts.filter(a=>a.length>1).map(projectLine);
     const parcelLine = parcelPts.length > 2 ? parcelPts.map(p=>project(p).map(n=>n.toFixed(1)).join(",")).join(" ") : "";
     const start = route[0] ? project(route[0]) : null;
     const end = route[route.length-1] ? project(route[route.length-1]) : null;
@@ -4935,7 +5083,7 @@
           ${parcelLine ? `<polyline points="${parcelLine}" fill="none" stroke="#d2bb7a" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>` : ""}
           ${zones.map(points=>`<polygon points="${projectLine(points)}" fill="#edcb89" stroke="#8b5419" stroke-width="3"/>`).join("")}
           ${segments.map(points=>`<polyline points="${projectLine(points)}" fill="none" stroke="#a65a17" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`).join("")}
-          ${routeLine ? `<polyline points="${routeLine}" fill="none" stroke="#1f7ed0" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>` : ""}
+          ${routeLines.map(line=>`<polyline points="${line}" fill="none" stroke="#1f7ed0" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`).join("")}
           ${start ? `<circle cx="${start[0].toFixed(1)}" cy="${start[1].toFixed(1)}" r="7" fill="#2f7d44" stroke="#fff" stroke-width="3"/>` : ""}
           ${end ? `<circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="7" fill="#a8483a" stroke="#fff" stroke-width="3"/>` : ""}
         </svg>
@@ -5680,6 +5828,7 @@
       state.pruningEditor.selected = null;
       updatePruningEditor();
     };
+    $('undoPruning99').onclick=()=>{const w=state.work,ed=state.pruningEditor;const last=w?.pruningChanges?.at(-1);if(!ed||!last||state.savingPruning||state.pruningWritePending)return;if(!confirm('¿Deshacer la última modificación de poda?'))return;const before=clonePlain(w.pruningSegments||[]);w.pruningSegments=clonePlain(last.before);w.pruningChanges.push({at:Date.now(),before,after:clonePlain(w.pruningSegments),undo:true});persistActiveWork();ed.start=null;ed.selected=null;ed.selecting=false;ed.editingIndex=null;updatePruningEditor();};
     $("removePruningSegment").onclick = removePruningSegment;
     $("savePruningProgress").onclick = () => savePruningParcel(false);
     $("finishPruningWork").onclick = () => savePruningParcel(true);
@@ -5758,8 +5907,9 @@
         stopPruningLocation();
         suspendCurrentWork("Interrupción del navegador");
       }else{
+        updateWakeLock();
         state.lastHeartbeatAt = Date.now();
-        if(state.work) updateLiveStats();
+        if(state.work){updateLiveStats();if(state.work.interruptionPending && document.querySelector("#screen-work.active"))$("workStateLabel").textContent="GPS interrumpido · confirmar al continuar";}
         startPruningLocation();
       }
     });
@@ -5768,20 +5918,22 @@
       suspendCurrentWork("Interrupción del navegador");
     });
     window.addEventListener("pageshow", startPruningLocation);
+    $("emergencyBackup99").onclick=()=>state.work?exportWorkBackup(state.work,"emergencia"):exportArchiveBundle();
+    if("serviceWorker" in navigator && location.protocol!=="file:")navigator.serviceWorker.register("./sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{const el=$("offline99");if(el)el.textContent="Aplicación preparada sin conexión (sin imágenes satelitales); comprobar tras cerrar y reabrir.";}).catch(err=>console.warn("Sin modo offline",err));
     initLists();
     loadSavedDayConfig();
     bind();
     restoreIfPossible();
-    state.archiveReady = initWorkArchive().then(recoverActiveWorkToHistory).catch(err=>{
+    state.archiveReady = initActiveJournal().then(initWorkArchive).then(recoverActiveWorkToHistory).catch(err=>{
       console.warn("No se pudo recuperar la ficha activa",err);
     });
 
-    setTimeout(async () => {
+    (async () => {
       await initSavedLayerSets();
       await state.archiveReady;
       show("screen-map-load");
       if(!getTerminalOperator()) openTerminalOperator();
-    }, 4000);
+    })();
   }
 
   window.addEventListener("load", init);

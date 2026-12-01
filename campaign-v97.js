@@ -1,4 +1,4 @@
-/* PAZO BAION GPS · Beta v9.8.9. Archivo local de trabajos y numeración por campaña.
+/* PAZO BAION GPS · Beta v9.9.0. Archivo local de trabajos y numeración por campaña.
    No transmite datos a servidores. No elimina ni modifica el historial v08. */
 (() => {
   'use strict';
