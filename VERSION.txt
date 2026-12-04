@@ -1,9 +1,7 @@
 PAZO BAION GPS
-Beta v9.9.0 · Premium vitícola ornamental
-Fecha: 01/12/2026
-Base: Beta v9.8.9
-Estado: BETA DE PRUEBAS — no validada para trabajo real.
-
-Correcciones 01–15 autorizadas. Cambios y límites en AUDITORIA_v9_9_0.md.
-Mantener copia JSON fuera del navegador antes de actualizar.
-No se han incorporado datos reales. Se conserva la base original.
+Beta v9.9.1 provisional · Premium vitícola ornamental
+Fecha: 04/12/2026
+Base: Beta v9.9.0
+Estado: BETA PROVISIONAL DE PRUEBAS — NO VIGENTE.
+Alcance: cinco últimas correcciones y ajustes vinculados (ver instrucciones y auditoría).
+No contiene datos reales. Se conserva el ZIP original. No se ha publicado ni instalado en el iPhone.

@@ -23,7 +23,7 @@
         <div class="splash-divider" aria-hidden="true"><span></span>●<span></span></div>
         <div class="splash-subtitle">Control GPS de viñedos</div>
         <div class="splash-loader" role="status" aria-label="Cargando aplicación"><i></i><i></i><i></i></div>
-        <div class="splash-version">Beta v9.9.0</div>
+        <div class="splash-version">Beta v9.9.1 provisional</div>
       </div>
       <div class="splash-landscape" role="img" aria-label="Vista ornamental de un viñedo"></div>
     </section>
@@ -280,7 +280,7 @@
     <section id="screen-treatment-setup" class="screen">
       <header class="topbar">
         <button id="backFromTreatmentSetup" class="back-btn" type="button" aria-label="Volver a tipo de trabajo">‹</button>
-        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.9.0</div></div>
+        <div><div class="brand-title">Tratamiento fitosanitario</div><div class="brand-subtitle">Campaña y número · Beta v9.9.1 provisional</div></div>
       </header>
       <main class="panel treatment-panel">
         <h1>Identificar tratamiento</h1>
@@ -353,7 +353,7 @@
           </div>
           <div class="metric-card">
             <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg></span>
-            <div><small>Total</small><strong id="totalTime">00:00</strong></div>
+            <div><small>Total transcurrido</small><strong id="totalTime">00:00</strong></div>
           </div>
           <div class="metric-card">
             <span class="metric-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="17" r="2"/><circle cx="17" cy="7" r="2"/><path d="M9 17h3a4 4 0 0 0 4-4V9"/></svg></span>
@@ -380,6 +380,7 @@
           </button>
         </div>
 
+        <div class="v991-live-times" aria-label="Desglose de tiempos"><div>Trabajo efectivo <strong id="liveActiveTime">00:00</strong></div><div>Pausas <strong id="livePauseTime">00:00</strong></div></div>
         <div id="workMapShell" class="map-wrap work-map clean-map">
           <div id="mapWork" class="map"></div>
           <div id="pruningWorkLocationStatus" class="pruning-location-status hidden" role="status"></div>
@@ -450,7 +451,9 @@
           <button id="editTreatmentAssignment" class="btn ghost v981-edit-assignment" type="button">Asignar / editar tratamiento</button>
         </div>
         <div class="report-cards report-cards-compact">
-          <div><span>Tiempo total</span><strong id="reportTotal">—</strong></div>
+          <div><span>Trabajo efectivo</span><strong id="reportActive">—</strong></div>
+          <div><span>Tiempo de pausa</span><strong id="reportPause">—</strong></div>
+          <div><span>Total transcurrido</span><strong id="reportTotal">—</strong></div>
           <div><span>Distancia</span><strong id="reportDistance">—</strong></div>
           <div><span>Recargas</span><strong id="reportRefills">—</strong></div>
           <div><span>Viento</span><strong id="reportWind">—</strong></div>
@@ -533,7 +536,7 @@
     <section id="screen-data-management" class="screen">
       <header class="topbar">
         <button id="backFromDataManagement" class="back-btn" type="button" aria-label="Volver al historial"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
-        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.9.0</div></div>
+        <div><div class="brand-title">Gestión de datos</div><div class="brand-subtitle">Copias de seguridad · Beta v9.9.1 provisional</div></div>
       </header>
       <main class="panel v98-management-panel">
         <div class="v98-management-intro"><strong>Datos guardados en este dispositivo</strong><p>Estas operaciones afectan a varios trabajos, no a una ficha concreta. Conserva una copia JSON fuera de Safari antes de borrar o cambiar de teléfono.</p></div>
@@ -649,6 +652,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="./data.js"></script>
+  <script src="./report-map-v991.js"></script>
   <script src="./pdf-v95.js"></script>
   <script src="./campaign-v97.js"></script>
   <script src="./reliability-v99.js"></script>

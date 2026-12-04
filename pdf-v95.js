@@ -1,6 +1,6 @@
-/* PAZO BAION GPS v9.9.0 — generador PDF documental local, sin servidores ni librerías externas.
+/* PAZO BAION GPS v9.9.1 — generador PDF documental local, sin servidores ni librerías externas.
  * PDF multipágina A4 con datos, cronología, incidencias, viento, ruta vectorial y desglose diario.
- * La cartografía satelital no se incrusta; el croquis vectorial se marca expresamente como esquemático.
+ * Ortofoto documental si está disponible; croquis proporcional sin conexión.
  */
 (() => {
   'use strict';
@@ -47,7 +47,7 @@
 
   function createDocument(payload){
     const work = payload.work || {};
-    const pages=[];
+    const pages=[], images=[];
     let y=96, ops=[];
     const T=(x,top,text,size=10,bold=false,color=GREEN)=>{
       const yy=PH-top;
@@ -60,7 +60,7 @@
       ops=[]; y=98;
       rect(0,0,PW,61,LIGHT);
       T(M,29,'PAZO BAION GPS',18,true,GREEN);
-      T(M,46,'INFORME DOCUMENTAL · BETA v9.9.0',8,false,MUTED);
+      T(M,46,'INFORME DOCUMENTAL · BETA v9.9.1 PROVISIONAL',8,false,MUTED);
       rule(M,64,PW-M,64);
     }
     function needed(height){if(y+height>PH-65)page();}
@@ -113,10 +113,22 @@
       if(!parts.some(a=>a.length>=2)&&!rings.length&&!mapZones.length&&!mapSegments.length){
         textParagraph('No hay datos geográficos suficientes para dibujar la parcela o el recorrido.');return;
       }
-      needed(281);
-      const bx=M+8,by=y+13,bw=PW-M*2-16,bh=205;
-      rect(M,y,PW-M*2,252,LIGHT);
-      T(bx+5,by+12,pruning?'Croquis vectorial: perímetro de parcela (verde) y marcado de poda (ocre)':'Croquis GPS vectorial: perímetro de parcelas (verde) y recorridos (azul)',8,false,MUTED);
+      const image=mapWork.mapImage || (mapWork===work?payload.mapImage:null);
+      if(image && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image.data||'') && Number.isInteger(image.width) && Number.isInteger(image.height) && image.width>0 && image.height>0){
+        const scale=Math.min((PW-2*M)/image.width,490/image.height);
+        const iw=image.width*scale,ih=image.height*scale;
+        needed(ih+62);
+        T(M,y,'ORTOFOTO DE LA PARCELA · perímetro y trabajo registrado',11,true);y+=14;
+        const name='IM'+(images.length+1);images.push({...image,name});
+        ops.push(`q ${f2(iw)} 0 0 ${f2(ih)} ${f2((PW-iw)/2)} ${f2(PH-y-ih)} cm /${name} Do Q`);y+=ih+13;
+        T(M,y,'PNOA cedido por © Instituto Geográfico Nacional de España',8,false,MUTED);y+=13;
+        T(M,y,pruning?'Perímetro amarillo claro · tramos podados ocre':'Perímetro amarillo claro · recorridos GPS válidos azul',8,false,MUTED);y+=18;
+        return;
+      }
+      needed(460);
+      const bx=M+8,by=y+13,bw=PW-M*2-16,bh=380;
+      rect(M,y,PW-M*2,427,LIGHT);
+      T(bx+5,by+12,pruning?'Sin ortofoto disponible: perímetro (verde) y poda (ocre)':'Sin ortofoto disponible: perímetro (verde) y recorridos (azul)',8,false,MUTED);
       const parcelPts=rings.flat();
       const mapPoints=[...parcelPts,...mapZones.flat(),...mapSegments.flat()];
       const all=mapPoints.length?mapPoints:parts.flat();
@@ -145,8 +157,7 @@
       mapZones.forEach(zone=>drawLine(zone,[.55,.33,.10],1.8,true,[.93,.80,.54]));
       mapSegments.forEach(segment=>drawLine(segment,[.65,.35,.09],1.8));
       for(const arr of parts){
-        const onMap=parcelPts.length ? arr.filter(p=>p.lng>=loX-0.01&&p.lng<=hiX+0.01&&p.lat>=loY-0.01&&p.lat<=hiY+0.01):arr;
-        drawLine(onMap,[.13,.47,.78],1.9,false);
+        drawLine(arr,[.13,.47,.78],1.9,false);
       }
       for(const arr of parts){
         if(!arr.length)continue;
@@ -159,7 +170,7 @@
       ops.push('Q');
       const pCount=parts.reduce((v,p)=>v+p.length,0);
       T(bx+6,by+bh+10,pruning?`${mapSegments.length} ${mapSegments.length===1?'tramo de poda marcado':'tramos de poda marcados'} a mano${mapZones.length ? ` · ${mapZones.length} ${mapZones.length===1?'superficie anterior':'superficies anteriores'}` : ''}`:`${rings.length?'Perímetros disponibles incluidos':'Sin perímetro de parcela'} · ${pCount} puntos en ${parts.length} recorridos`,8,false,MUTED);
-      y+=265;
+      y+=440;
     }
 
     function renderPruningDay(day){
@@ -170,7 +181,7 @@
       row('Total de tramos',day.segmentCount);
       row('Tiempo de trabajo',clock(day.activeMs));
       for(const parcel of day.parcels){
-        needed(391);
+        needed(510);
         section(parcel.name);
         row('Estado al cierre del día',parcel.completed?'Terminada':'En curso');
         row('Tramos de esta jornada',parcel.pruningSegments.length);
@@ -222,8 +233,10 @@
       }
       section('TIEMPOS Y TRABAJO');
       row('Tiempo activo',clock(payload.activeMs));
-      row('Tiempo parado',clock(payload.stoppedMs));
-      row('Tiempo total transcurrido',clock(payload.elapsedMs));
+      row('Tiempo de pausa',clock(payload.stoppedMs));
+      row('Total transcurrido',clock(payload.elapsedMs));
+      if(payload.computedMs!=null && payload.elapsedMs-payload.computedMs>0)row('Intervalos sin confirmar',clock(payload.elapsedMs-payload.computedMs));
+      if(work.interruptionPending)textParagraph('El intervalo pendiente de confirmar no cuenta como trabajo ni pausa.');
       if(pruning){
         row('Tramos podados',segments.length);
         if(zones.length) row('Superficies anteriores',zones.length);
@@ -264,7 +277,7 @@
       const speed=avgActive>0?Number(work.distanceM||0)/(avgActive/3600000)/1000:0;
       if(speed>35)textParagraph(`Alerta de coherencia GPS: distancia y tiempo equivalen a ${number(speed)} km/h de media, probablemente datos anómalos. No se han alterado los originales.`);
       const avAcc=Number(work.gpsStats?.count)>0?Number(work.gpsStats?.sum)/Number(work.gpsStats?.count):null;
-      if(avAcc>20)textParagraph(`Alerta de precisión GPS: media aproximada de ${Math.round(avAcc)} metros; croquis orientativo.`);
+      if(avAcc>20 && !(payload.geographicWarnings||[]).some(t=>/precisión GPS media/i.test(t)))textParagraph(`Alerta de precisión GPS: media aproximada de ${Math.round(avAcc)} metros; croquis orientativo.`);
       routeDrawing();
       section('VIENTO');
       if(payload.isPhytosanitary){
@@ -275,24 +288,24 @@
         row('Viento máximo',payload.windStats?.max==null?'—':`${number(payload.windStats.max)} km/h`);
         textParagraph('Alertas orientativas: verde hasta 4,5 km/h; ámbar más de 4,5 hasta 9 km/h; rojo por encima de 9 km/h. Consultar condiciones locales y ficha del producto.');
         for(const r of (work.windReadings||[])){
-          listItem(dt(r.at),r.status==='error' ? `Sin dato: ${r.error||'Consulta fallida'}` : `${number(r.kmh)} km/h · dirección ${r.directionDeg??'—'}° · racha ${r.gustKmh??'—'} km/h`);
+          listItem(dt(r.at),r.status==='error' ? `Sin dato: ${r.error||'Consulta fallida'}` : `${number(r.kmh)} km/h · dirección ${r.directionDeg??'—'}° · racha ${r.gustKmh??'—'} km/h · ${r.coordinateSource||'Ubicación no registrada'} · dato ${r.weatherTime||'sin hora del modelo'}`);
         }
       }else textParagraph('No aplicable a esta labor.');
       section('EVENTOS RELEVANTES');
       if(!(work.events||[]).length)textParagraph('Sin eventos registrados.');
-      for(const ev of (work.events||[]))listItem(`${dt(ev.at)} · ${ev.type||'Evento'}`,`${ev.label||'—'} · ${ev.notes||''} · GPS: ${valid(ev)?'disponible':'sin coordenada'}`);
+      for(const ev of (work.events||[]))listItem(`${dt(ev.at)} · ${/interrupci[oó]n/i.test(ev.label||'')?'Interrupción técnica':ev.type||'Evento'}`,`${ev.label||'—'} · ${ev.notes||''} · GPS: ${valid(ev)?'disponible':'sin coordenada'}`);
       section('INCIDENCIAS');
       if(!(work.incidents||[]).length)textParagraph('Sin incidencias registradas.');
       for(const inc of (work.incidents||[]))listItem(`${dt(inc.at)} · ${inc.type||'Incidencia'}`,`Estado: ${inc.status||'—'} · GPS: ${valid(inc)?'disponible':'sin coordenada'} · Foto: ${inc.photo?'sí, conservada en registro local':'no'} · ${inc.notes||''}`);
       if((work.incidents||[]).some(x=>x.photo))textParagraph('Las fotos de incidencias no van incrustadas en este PDF. Conservar el registro original o la copia JSON para disponer de las imágenes.');
       section('OBSERVACIONES DE FIABILIDAD');
-      textParagraph('Este informe se genera localmente. Los recorridos y estadísticas dependen de la precisión GPS, el estado del dispositivo y la disponibilidad de red. El mapa representado es esquemático, no una ortofoto; incluye los límites disponibles y los recorridos separados.');
+      textParagraph('Este informe se genera localmente. Los recorridos y estadísticas dependen de la precisión GPS, el estado del dispositivo y la disponibilidad de red. La cartografía usa ortofotografía PNOA cuando está disponible; en caso contrario se incluye un croquis identificado como tal. Solo se representan límites disponibles y recorridos registrados.');
     }
     pages.push(ops);
     // Añadir numeración y pie independiente a todas las páginas.
     pages.forEach((page,index)=>{
       page.push(`${col(GOLD)} RG 0.75 w ${f2(M)} 55 m ${f2(PW-M)} 55 l S`);
-      page.push(`${col(MUTED)} rg BT /FR 8 Tf 1 0 0 1 ${f2(M)} 40 Tm ${quote('Pazo Baion GPS · Beta v9.9.0 · Documento generado localmente')} Tj ET`);
+      page.push(`${col(MUTED)} rg BT /FR 8 Tf 1 0 0 1 ${f2(M)} 40 Tm ${quote('Pazo Baion GPS · Beta v9.9.1 provisional · Documento generado localmente')} Tj ET`);
       page.push(`${col(MUTED)} rg BT /FR 8 Tf 1 0 0 1 ${f2(PW-M-40)} 40 Tm ${quote(`${index+1} / ${pages.length}`)} Tj ET`);
     });
     const objects=[];
@@ -301,10 +314,15 @@
     const regular=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
     const bold=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     const refs=[];
+    const imageRefs=images.map(img=>{
+      const binary=atob(img.data.split(',')[1]);
+      const ref=add(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${binary.length} >>\nstream\n${binary}\nendstream`);
+      return `/${img.name} ${ref} 0 R`;
+    }).join(' ');
     pages.forEach(cmds=>{
       const stream=cmds.join('\n')+'\n';
       const content=add(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
-      const pageRef=add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${PW} ${PH}] /Contents ${content} 0 R /Resources << /Font << /FR ${regular} 0 R /FB ${bold} 0 R >> >> >>`);
+      const pageRef=add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${PW} ${PH}] /Contents ${content} 0 R /Resources << /Font << /FR ${regular} 0 R /FB ${bold} 0 R >> /XObject << ${imageRefs} >> >> >>`);
       refs.push(pageRef);
     });
     objects[catalog-1]=`<< /Type /Catalog /Pages ${pagesRef} 0 R >>`;

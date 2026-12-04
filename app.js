@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "Beta v9.9.0";
+  const VERSION = "Beta v9.9.1 provisional";
   const LS = {
     map: "pbgps_parcel_geojson_v08",
     incidentLayer: "pbgps_incident_layer_geojson_v08",
@@ -1812,6 +1812,7 @@
     $("liveSpeed").textContent = "0,0";
     $("partialTime").textContent = "00:00";
     $("totalTime").textContent = "00:00";
+    $("liveActiveTime").textContent="00:00";$("livePauseTime").textContent="00:00";
     $("distanceKm").textContent = "0,00";
     $("liveAccuracy").textContent = "—";
     $("refillCount").textContent = "0";
@@ -1852,7 +1853,7 @@
       $("stopWorkBtn").classList.add("hidden");
       $("continueWorkBtn").classList.remove("hidden");
       setWorkStateUi("Parado");
-      if(state.work.interruptionPending)$("workStateLabel").textContent="GPS interrumpido · confirmar al continuar";
+      if(state.work.interruptionPending)$("workStateLabel").textContent="Interrupción técnica · confirmar al continuar";
     } else if(state.work.status === "trabajando" || (!isPruningWork(state.work) && state.work.startedAt)){
       state.work.status = "trabajando";
       $("beginWorkBtn").classList.add("hidden");
@@ -2052,6 +2053,7 @@
     push(w.startedAt);
     push(w.finishedAt);
     push(w.lastGpsAt);
+    push(w.lastActiveTickAt);
     push(w.lastEventAt);
     push(w.pruningCheckpointAt);
     push(w.pausedAt);
@@ -2082,7 +2084,7 @@
     const t = String(ev?.type || "").toLowerCase();
     if(t.includes("comienzo")) return "start";
     if(t.includes("continu")) return "resume";
-    if(t.includes("parada")) return "stop";
+    if(t.includes("parada") || t === "interrupción técnica") return "stop";
     if(t.includes("fin")) return "finish";
     return "";
   }
@@ -2139,7 +2141,7 @@
     const addStop = (start, end, ev=null) => {
       start = toMs(start); end = toMs(end);
       if(!start || !end || end < start) return;
-      const interruption = ev?.excludedFromStoppedTime || /interrupci[oó]n|reapertura|cambio de parcela\/conjunto/i.test(stopReasonFromEvent(ev));
+      const interruption = ev?.type === "Interrupción técnica" || ev?.excludedFromStoppedTime || /interrupci[oó]n|reapertura|cambio de parcela\/conjunto/i.test(stopReasonFromEvent(ev));
       const confirmed=Number.isFinite(ev?.technicalWorkedMs);
       const worked=confirmed?Math.min(end-start,ev.technicalWorkedMs):0;
       if(confirmed)activeMs+=worked;
@@ -2156,6 +2158,7 @@
         resumedLabel: timeLabelFromMs(end),
         stoppedMs: ms,
         technicalWorkedMs:worked,
+        technicalInterruption:!!interruption,
         excludedFromStoppedTime: interruption && !confirmed
       });
     };
@@ -2353,7 +2356,7 @@
       elapsedMs: Math.max(0, tl?.elapsedMs || ((started && finished) ? finished - started : 0)),
       distanceM: w.distanceM || 0,
       refills: w.refills || 0,
-      stops: (tl?.stops || w.stopLog || []).filter(st=>!st.excludedFromStoppedTime).length || w.stops || 0,
+      stops: (tl?.stops || w.stopLog || []).filter(st=>!st.excludedFromStoppedTime && !st.technicalInterruption && !/interrupci[oó]n|reapertura/i.test(st.reason||"")).length || w.stops || 0,
       incidents: (w.incidents || []).length || 0,
       timeSource: tl?.source || "logs"
     };
@@ -2516,7 +2519,7 @@
     w.events = w.events || [];
     const evId = `ev-interrupcion-${last}`;
     if(!w.events.some(ev => ev.id === evId)) w.events.push({
-      id:evId, type:"Parada", label:reason,
+      id:evId, type:"Interrupción técnica", label:reason,
       notes:isPruningWork(w) ? "El intervalo sin registro se excluye del tiempo efectivo." : "Intervalo sin seguimiento GPS: no se cuenta como tiempo efectivo ni como parada de trabajo.",
       at:new Date(last).toISOString(), timeLabel:timeLabelFromMs(last),
       lat:null, lng:null, accuracy:null
@@ -2557,7 +2560,7 @@
     if(state.work?.status === "trabajando" && state.lastHeartbeatAt && now - state.lastHeartbeatAt > 45000){
       suspendCurrentWork(isPruningWork(state.work) ? "Interrupción del reloj de poda" : "Interrupción de seguimiento GPS",state.lastHeartbeatAt);
     }
-    if(state.work?.status === "trabajando" && !isPruningWork(state.work) && now-(state.work.lastGpsAt||state.work.startedAt||now)>45000)suspendCurrentWork("Interrupción de señal GPS",state.work.lastGpsAt||state.work.startedAt);
+    if(state.work?.status === "trabajando" && !isPruningWork(state.work) && now-(state.work.lastGpsAt||state.work.startedAt||now)>45000 && !state.work.gpsGapOpen){state.work.gpsGapOpen=true;state.work.routePart=(state.work.routePart||0)+1;state.work.routeFormat=99;persistActiveWork();}
     state.lastHeartbeatAt = now;
   }
 
@@ -2628,12 +2631,13 @@
       state.work.startedAt = now;
       state.lastHeartbeatAt=Date.now();
       state.work.lastGpsAt=now;
+      state.work.lastActiveTickAt=now;
       state.work.lastSegmentAt = now;
       if(isPruningWork(work)){
         work.pruningCheckpointAt = now;
         state.lastHeartbeatAt = now;
       }
-      state.work.nextWindPromptAt = shouldTrackWindForWork(state.work) ? now : null;
+      state.work.nextWindPromptAt = shouldTrackWindForWork(state.work) ? now+WIND_INTERVAL_MS : null;
       ensureTimeline(state.work);
       openWorkSegment(now);
       addEvent("Comienzo", "Punto inicial", "Inicio del trabajo", p&&classifyPoint(p,null)==="valido"?p:null, now);
@@ -2652,9 +2656,7 @@
       persistActiveWork();
       if(!isPruningWork(state.work)) centerWorkMapOnTractor(false);
       updateWindControls();
-      if(shouldTrackWindForWork(work)) setTimeout(() => {
-        if(state.work === work && work.status === "trabajando") recordAutomaticWind("inicio",{},work);
-      }, 600);
+      if(shouldTrackWindForWork(work)) recordAutomaticWind("inicio",{},work);
       if(!state.tickerStarted){
         state.tickerStarted = true;
         tick();
@@ -2816,7 +2818,7 @@
     const active = shouldTrackWindForWork(state.work);
     btn.classList.toggle("hidden", !active);
     const small = btn.querySelector("small");
-    if(small) small.textContent = active ? "Viento auto" : "Viento";
+    if(small) small.textContent = active ? "Viento estimado" : "Viento";
     btn.title = active ? "Actualizar ahora el viento automáticamente" : "Viento no aplicable a este tipo de trabajo";
     btn.disabled = !active;
   }
@@ -2852,25 +2854,11 @@
   }
 
   function windCoordinatesForWork(w){
-    const candidates = [];
-    const push = (lat, lng, source) => {
-      const la = Number(lat), lo = Number(lng);
-      if(isValidRoutePoint({lat, lng})) candidates.push({lat:la, lng:lo, coordinateSource:source});
-    };
-    if(freshPosition(state.currentPos)) push(state.currentPos?.lat, state.currentPos?.lng, "GPS actual reciente del dispositivo");
-    const lastClean = (w?.pointsClean || []).slice().reverse().find(isValidRoutePoint);
-    push(lastClean?.lat, lastClean?.lng, "último punto GPS depurado");
-    const lastOriginal = (w?.pointsOriginal || []).slice().reverse().find(isValidRoutePoint);
-    push(lastOriginal?.lat, lastOriginal?.lng, "último punto GPS original");
-    const startEvent = eventByName(w, "comienzo");
-    push(startEvent?.lat, startEvent?.lng, "punto de comienzo");
     const pairs = featureCoordinatePairs(w?.parcelFeature || resolveWorkParcel(w));
-    if(pairs.length){
-      const lat = pairs.reduce((s,p)=>s+Number(p.lat),0) / pairs.length;
-      const lng = pairs.reduce((s,p)=>s+Number(p.lng),0) / pairs.length;
-      push(lat, lng, "centro aproximado de la parcela");
-    }
-    return candidates[0] || null;
+    if(!pairs.length)return null;
+    const lat=pairs.reduce((sum,p)=>sum+Number(p.lat),0)/pairs.length;
+    const lng=pairs.reduce((sum,p)=>sum+Number(p.lng),0)/pairs.length;
+    return isValidRoutePoint({lat,lng})?{lat,lng,coordinateSource:"Centro aproximado de la parcela"}:null;
   }
 
   function buildWindApiUrl(coords){
@@ -2897,8 +2885,11 @@
 
   async function recordAutomaticWind(reason="periodico", options={}, work=state.work){
     if(!work || workIsCompleted(work) || !shouldTrackWindForWork(work) || state.windRequests.has(work)) return null;
-    state.windRequests.add(work);
     const now = Date.now();
+    const previous=(work.windReadings||[]).at(-1);
+    const minimum=previous?.status==="error"?120000:WIND_INTERVAL_MS;
+    if(previous && now-toMs(previous.at)<minimum){if(options.notify)toast("Última consulta todavía vigente.");return previous;}
+    state.windRequests.add(work);
     work.nextWindPromptAt = now + WIND_INTERVAL_MS;
     let timeout;
     try{
@@ -3047,12 +3038,13 @@
     const w=state.work;
     const last=w.pointsClean.at(-1);
     if(w.routeFormat!==99){w.routeFormat=99;w.routePart=1;}
-    if(last && last.routePart===w.routePart && p.time-last.time>45000)w.routePart++;
+    if(last && last.routePart===w.routePart && p.time-last.time>45000){w.routePart++;w.gpsGapOpen=true;}
     p={...p,routePart:w.routePart};
     const prevClean = last?.routePart===p.routePart ? last:null;
     const cls = classifyPoint(p, prevClean);
     state.work.pointsOriginal.push({...p, quality: cls});
-    if(cls==="valido")state.work.lastGpsAt=p.time;
+    if(cls==="valido"){state.work.lastGpsAt=p.time;state.work.gpsGapOpen=false;}
+    else if(last && !w.gpsGapOpen){w.gpsGapOpen=true;if(last.routePart===w.routePart)w.routePart++;}
     const st = state.work.gpsStats;
     if(Number.isFinite(p.accuracy)){st.best = Math.min(st.best, p.accuracy);
     st.worst = Math.max(st.worst, p.accuracy);
@@ -3175,8 +3167,8 @@
       timeLabel: timeLabelFromMs(atMs),
       type, label, notes,
       ...(work.activeOperator ? {operator:work.activeOperator} : {}),
-      lat: isValidRoutePoint(p) ? Number(p.lat) : null,
-      lng: isValidRoutePoint(p) ? Number(p.lng) : null,
+      lat: p && classifyPoint(p,null)==="valido" ? Number(p.lat) : null,
+      lng: p && classifyPoint(p,null)==="valido" ? Number(p.lng) : null,
       accuracy: p?.accuracy != null && Number.isFinite(Number(p.accuracy)) ? Number(p.accuracy) : null
     };
     (work.events ||= []).push(ev);
@@ -3246,7 +3238,7 @@
   function resolveInterruption(work,end){
     const gap=work.interruptionPending;if(!gap)return true;
     const duration=Math.max(0,end-gap.start);const minutes=duration/60000;
-    const answer=prompt(`Seguimiento interrumpido durante ${minutes.toFixed(1)} min. Indica los minutos trabajados (0 = pausa; T = todo; cancelar = sin confirmar).`,'');
+    const answer=prompt(`Interrupción técnica de ${minutes.toFixed(1)} min. Introduce 0 si no trabajaste, T si trabajaste todo el intervalo, o los minutos trabajados. Cancelar: queda pendiente de confirmar.`,'');
     if(answer===null)return false;
     const active=answer.trim().toUpperCase()==='T'?duration:Number(answer.replace(',','.'))*60000;
     if(!answer.trim()||!Number.isFinite(active)||active<0||active>duration){toast('Tiempo no válido.');return false;}
@@ -3259,6 +3251,7 @@
     if(!work || work.status !== "parado" || state.finishingWorks.has(work.id) || state.importingArchive) return;
     const now = Date.now();
     if(!resolveInterruption(work,now))return;
+    persistActiveWork();
     startGpsWatch();
     const p = await resolveEventPosition(work);
     if(state.work !== work || work.status !== "parado" || state.finishingWorks.has(work.id)) return;
@@ -3272,6 +3265,7 @@
     state.work.pausedAt = null;
     state.lastHeartbeatAt=Date.now();
     work.lastGpsAt=Date.now();
+    work.lastActiveTickAt=now;work.gpsGapOpen=false;
     if(isPruningWork(work)){
       work.pruningCheckpointAt = now;
       state.lastHeartbeatAt = now;
@@ -3672,6 +3666,7 @@
     const now = Date.now();
     checkExecutionGap(now);
     if(state.work){
+      if(!isPruningWork(state.work)&&state.work.status==="trabajando"&&!document.hidden&&now-(state.work.lastActiveTickAt||state.work.startedAt||now)>=10000){state.work.lastActiveTickAt=now;persistActiveWork();}
       if(isPruningWork(state.work) && state.work.status === "trabajando" && !state.pruningEditor && !document.hidden &&
           now - (state.work.pruningCheckpointAt ?? state.work.lastSegmentAt ?? now) >= PRUNING_AUTOSAVE_MS &&
           now - state.lastStorageWarningAt >= PRUNING_AUTOSAVE_MS){
@@ -3679,7 +3674,10 @@
       }
       const liveTimeline = workTimeline(state.work, liveClock(state.work, now), {includeOpen:true});
       const pruning = isPruningWork(state.work);
-      $("totalTime").textContent = fmtTime(pruning ? activeElapsedMs(state.work,now,{live:true}) : liveTimeline.elapsedMs);
+      $("totalTime").textContent = fmtTime(timelineWallMs(liveTimeline));
+      $("liveActiveTime").textContent=fmtTime(liveTimeline.activeMs);
+      $("livePauseTime").textContent=fmtTime(liveTimeline.stoppedMs);
+      if(!pruning&&state.work.status==="trabajando")$("workStateLabel").textContent=state.work.gpsGapOpen||!state.currentPos||classifyPoint(state.currentPos,null)!=="valido"?"Trabajando · sin GPS fiable":"Trabajando";
       $("partialTime").textContent = fmtTime(pruning && state.work.status !== "trabajando"
         ? 0 : currentSegmentMs(state.work, now, {live:true}));
       checkWindPrompt();
@@ -4108,6 +4106,16 @@
     return started ? Math.max(0, clock - started) : 0;
   }
 
+  function timelineWallMs(tl){
+    const unknown=(tl?.stops||[]).filter(st=>st.excludedFromStoppedTime).reduce((sum,st)=>sum+Math.max(0,(toMs(st.resumedAt)||0)-(toMs(st.at)||0)),0);
+    return Math.max(0,Number(tl?.elapsedMs)||0)+unknown;
+  }
+  function reportWallMs(w){
+    if(!w)return 0;
+    if(w.isTreatmentGroup)return (w.partWorks||[]).reduce((sum,part)=>sum+reportWallMs(part),0);
+    const tl=workTimeline(w,reportClock(w),{includeOpen:true});
+    return tl?.startedAt?timelineWallMs(tl):reportTotalMs(w);
+  }
   function reportEffectiveActiveMs(w){
     if(w?.isTreatmentGroup)return Number(w._combinedTime?.activeMs)||0;
     return w ? activeElapsedMs(w, reportClock(w), {live:false}) : 0;
@@ -4314,22 +4322,31 @@
       <article class="v984-day-parcel">
         <h2>${escapeHtml(parcel.name)}</h2>
         <p>${parcel.completed ? "Terminada" : "En curso"} · ${parcel.pruningSegments.length} ${parcel.pruningSegments.length===1 ? "tramo" : "tramos"} · ${fmtTime(parcel.activeMs)}</p>
-        ${routeSvgForPrint({...parcel,type:"Poda"})}
+        <div class="v991-day-map">${routeSvgForPrint({...parcel,type:"Poda"})}</div>
       </article>`).join("");
+    const cards=[...$("pruningDayParcels").querySelectorAll(".v991-day-map")];
+    report.parcels.forEach((parcel,i)=>window.PBGPSReportMap.create({...parcel,routeSections:[]}).then(image=>{
+      if(!image||!cards[i]?.isConnected)return;
+      const img=document.createElement("img");img.src=image.data;img.alt="Ortofoto de la parcela con tramos de esta jornada";img.className="v991-ortho";
+      const label=document.createElement("small");label.textContent=image.source+" · amarillo: perímetro; ocre: tramos de esta jornada. Pendientes no inventados.";
+      cards[i].replaceChildren(img,label);
+    }));
   }
 
-  function exportPruningDayReport(){
+  async function exportPruningDayReport(){
     const report = buildPruningDayReport($("pruningDayDate").value,$("pruningDayOperator").value);
     if(!report.parcels.length) return;
     if(!window.PAZO_BAION_PDF) return toast("El generador de PDF no está disponible.");
+    const btn=$("downloadPruningDayReport");if(btn.disabled)return;btn.disabled=true;
     try{
+      await Promise.all(report.parcels.map(async parcel=>{parcel.mapImage=await window.PBGPSReportMap.create({...parcel,routeSections:[]});}));
       const blob = window.PAZO_BAION_PDF.createDocument({pruningDay:report});
       const filename = `PAZO_BAION_PODA_${report.date}_${safeFileNamePart(report.operator)}.pdf`;
       downloadBlob(filename,blob,"application/pdf");
     }catch(err){
       console.error("No se pudo generar el informe diario de poda",err);
       toast("No se pudo generar el PDF diario de poda. Vuelve a intentarlo.");
-    }
+    }finally{renderPruningDayReport();}
   }
 
   function dateTimeLabelIfAvailable(x){ return x ? dateTimeLabelFromMs(x) : "—"; }
@@ -4422,7 +4439,9 @@
         }else partsArea.replaceChildren();
       }
       $('backToTreatmentGroup').classList.toggle('hidden',!state.reportParentGroup);
-      $("reportTotal").textContent = fmtTime(reportTotalMs(w));
+      $("reportTotal").textContent = fmtTime(reportWallMs(w));
+      $("reportActive").textContent=fmtTime(reportEffectiveActiveMs(w));
+      $("reportPause").textContent=fmtTime(reportStoppedMs(w));
       $("screen-report").classList.toggle("v982-pruning-report", isPruningWork(w));
       $("reportDistance").textContent = ((w.distanceM || 0)/1000).toFixed(2).replace(".", ",") + " km";
       $("reportRefills").textContent = String(w.refills || 0);
@@ -4470,13 +4489,13 @@
     el.classList.remove('hidden');
     if(!ensureLeaflet()){el.classList.add('hidden');return;}
     try{
-      const map=L.map(el,{zoomControl:false,attributionControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,keyboard:false,tap:false,preferCanvas:true});
+      const map=L.map(el,{zoomControl:false,attributionControl:true,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,keyboard:false,tap:false,preferCanvas:true});
       state.maps.report=map;
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:22,maxNativeZoom:18,keepBuffer:4}).addTo(map);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:22,maxNativeZoom:18,keepBuffer:4,attribution:'Tiles © Esri'}).addTo(map);
       const features=workGeometries(w);
       let areaBounds=null;
       for(const feature of features){
-        const layer=L.geoJSON(feature,{style:parcelStyle(true)}).addTo(map).bringToFront();
+        const layer=L.geoJSON(feature,{style:{color:"#fff0af",weight:4,opacity:1,fill:false}}).addTo(map).bringToFront();
         const b=layer.getBounds();if(b.isValid())areaBounds=areaBounds?areaBounds.extend(b):b;
       }
       for(const [index,zone] of pruningZones(w).entries()){
@@ -4514,7 +4533,7 @@
           if(center.distanceTo(rcenter)<2500)bounds=bounds.extend(routeBounds);
         }
       }
-      stabilizeMap(map,bounds?.isValid()?bounds:null,[24,24]);
+      stabilizeMap(map,bounds?.isValid()?bounds:null,[12,12]);
     }catch(err){
       console.error('Error mapa de informe',err);clearReportMapContainer();el.classList.add('hidden');
       const msg=document.createElement('div');msg.className='report-warning';
@@ -4525,17 +4544,18 @@
 
   function reportWarning(w){
     const gps = w.gpsStats || {};
-    let geoNotices=reportGeoWarning(w).map(t=>`<div class="report-warning"><strong>Fiabilidad geográfica:</strong> ${escapeHtml(t)}</div>`).join('');
+    const notices=reportGeoWarning(w);
+    let geoNotices=notices.length?`<div class="report-warning"><strong>Fiabilidad geográfica:</strong> ${escapeHtml(notices.join(" "))}</div>`:"";
     const routePoints = recoverRouteForReport(w);
     let out = "";
     for(const gap of (w.technicalInterruptions||[]))out+=`<div class="report-warning">Interrupción técnica: ${fmtTime(gap.end-gap.start)} · trabajo sin GPS: ${fmtTime(gap.workedMs)}</div>`;
-    if(w.interruptionPending)out+=`<div class="report-warning">Interrupción técnica pendiente de confirmar.</div>`;
+    if(w.interruptionPending)out+=`<div class="report-warning">Interrupción técnica pendiente de confirmar. El intervalo no cuenta como trabajo ni pausa hasta confirmarlo. Al retomar, indica el tiempo trabajado.</div>`;
     if((w.distanceM || 0) > 20 && routePoints.length < 2){
       out += `<div class="report-warning"><strong>Ruta no disponible:</strong> hay distancia registrada, pero no hay puntos GPS suficientes para dibujar el recorrido.</div>`;
     } else if(w.routeRebuiltFromOriginal){
       out += `<div class="report-warning"><strong>Ruta reconstruida:</strong> el recorrido se recuperó desde puntos GPS originales porque la ruta depurada no estaba disponible.</div>`;
     }
-    if(workIsCompleted(w) && (w.forcedStart || gps.discarded > 0 || (gps.worst && gps.worst > 20))){
+    if(!notices.length && workIsCompleted(w) && (w.forcedStart || gps.discarded > 0 || (gps.worst && gps.worst > 20))){
       out += `<div class="report-warning"><strong>Advertencia GPS:</strong> el trazado debe interpretarse como aproximado en algunos tramos. Se conservaron los puntos originales y se generó una ruta depurada para visualización e informe.</div>`;
     }
     return geoNotices+out;
@@ -4610,10 +4630,10 @@
     const stopRows = stops.map((stop, i) => {
       const duration = stop.excludedFromStoppedTime ? "No computa" : (stop.resumedAt ? fmtTime(stop.stoppedMs || 0) : (w.status === "parado" ? fmtTime(Math.max(0, clock - (toMs(stop.at) || clock))) : "—"));
       const resume = stop.resumedAt ? ` · continúa ${escapeHtml(dateTimeLabelIfAvailable(stop.resumedAt))}` : "";
-      return `<div><span>Parada ${i+1}: ${escapeHtml(dateTimeLabelIfAvailable(stop.at))} · ${escapeHtml(stop.reason || "—")}${resume}</span><strong>${duration}</strong></div>`;
+      return `<div><span>${stop.technicalInterruption || /interrupci[oó]n/i.test(stop.reason||"") ? "Interrupción técnica" : "Parada"} ${i+1}: ${escapeHtml(dateTimeLabelIfAvailable(stop.at))} · ${escapeHtml(stop.reason || "—")}${resume}</span><strong>${duration}</strong></div>`;
     }).join("");
 
-    const eventRows = (w.events || []).map(ev => `<div class="report-event"><strong>${escapeHtml(ev.type || "Evento")}</strong><span>${escapeHtml(ev.timeLabel || timeLabelHMS(eventMs(ev)))} · ${escapeHtml(ev.label || "—")}</span><small>GPS ${formatMeters(ev.accuracy)}${ev.notes ? " · " + escapeHtml(ev.notes) : ""}</small></div>`).join("");
+    const eventRows = (w.events || []).map(ev => `<div class="report-event"><strong>${escapeHtml(/interrupci[oó]n/i.test(ev.label||"")?"Interrupción técnica":ev.type || "Evento")}</strong><span>${escapeHtml(ev.timeLabel || timeLabelHMS(eventMs(ev)))} · ${escapeHtml(ev.label || "—")}</span><small>GPS ${formatMeters(ev.accuracy)}${ev.notes ? " · " + escapeHtml(ev.notes) : ""}</small></div>`).join("");
 
     const incidentRows = (w.incidents || []).map(i => `<div class="report-event"><strong>${escapeHtml(i.type || "Incidencia")}</strong><span>${escapeHtml(i.timeLabel || "—")} · ${escapeHtml(i.status || "—")}</span><small>GPS ${formatMeters(i.accuracy)}${i.gpsMissing ? " · Sin coordenada" : ""}${i.notes ? " · " + escapeHtml(i.notes) : ""}</small>${safePhoto99(i.photo) ? `<img class="incident-thumb" src="${safePhoto99(i.photo)}" alt="Foto incidencia" />` : ""}</div>`).join("");
 
@@ -4668,10 +4688,10 @@
         <div class="report-grid">
           ${reportKpi("Tiempo activo", fmtTime(reportEffectiveActiveMs(w)))}
           ${reportKpi("Tiempo parado", fmtTime(reportStoppedMs(w)))}
-          ${reportKpi("Tiempo total/transcurrido", fmtTime(reportTotalMs(w)))}
+          ${reportKpi("Total transcurrido", fmtTime(reportWallMs(w)))}
           ${reportKpi("Distancia", ((w.distanceM || 0)/1000).toFixed(2).replace(".", ",") + " km")}
           ${reportKpi("Recargas", String(w.refills || 0))}
-          ${reportKpi("Paradas", String(stops.filter(st=>!st.excludedFromStoppedTime).length || w.stops || 0))}
+          ${reportKpi("Paradas", String(stops.filter(st=>!st.excludedFromStoppedTime && !st.technicalInterruption && !/interrupci[oó]n|reapertura/i.test(st.reason||"")).length || w.stops || 0))}
           ${reportKpi("Incidencias", String((w.incidents || []).length))}
           ${reportKpi("Velocidad GPS media", avg === null ? "—" : avg.toFixed(1).replace(".", ",") + " km/h")}
         </div>
@@ -4728,7 +4748,7 @@
     const stopRows = stops.map((stop, i) => {
       const duration = stop.excludedFromStoppedTime ? "No computa" : (stop.resumedAt ? fmtTime(stop.stoppedMs || 0) : (w.status === "parado" ? fmtTime(Math.max(0, clock - (toMs(stop.at) || clock))) : "—"));
       const resume = stop.resumedAt ? ` · continúa ${escapeHtml(dateTimeLabelIfAvailable(stop.resumedAt))}` : "";
-      return `<div><span>Parada ${i+1}: ${escapeHtml(dateTimeLabelIfAvailable(stop.at))} · ${escapeHtml(stop.reason || "—")}${resume}</span><strong>${duration}</strong></div>`;
+      return `<div><span>${stop.technicalInterruption || /interrupci[oó]n/i.test(stop.reason||"") ? "Interrupción técnica" : "Parada"} ${i+1}: ${escapeHtml(dateTimeLabelIfAvailable(stop.at))} · ${escapeHtml(stop.reason || "—")}${resume}</span><strong>${duration}</strong></div>`;
     }).join("");
     $("reportContent").innerHTML = `
       <div class="scroll-box report-visual">
@@ -4736,11 +4756,11 @@
         <div class="report-section-title">Tiempos y recorrido</div>
         <div class="report-grid">
           ${reportKpi("Tiempo activo", fmtTime(reportEffectiveActiveMs(w)))}
-          ${reportKpi("Tiempo transcurrido", fmtTime(reportTotalMs(w)))}
+          ${reportKpi("Total transcurrido", fmtTime(reportWallMs(w)))}
           ${reportKpi("Tiempo parado", fmtTime(reportStoppedMs(w)))}
           ${reportKpi("Velocidad GPS media", avg === null ? "—" : avg.toFixed(1).replace(".", ",") + " km/h")}
           ${reportKpi("Distancia", ((w.distanceM || 0)/1000).toFixed(2).replace(".", ",") + " km")}
-          ${reportKpi("Paradas", String(stops.filter(st=>!st.excludedFromStoppedTime).length || w.stops || 0))}
+          ${reportKpi("Paradas", String(stops.filter(st=>!st.excludedFromStoppedTime && !st.technicalInterruption && !/interrupci[oó]n|reapertura/i.test(st.reason||"")).length || w.stops || 0))}
           ${reportKpi("Recargas", String(w.refills || 0))}
           ${reportKpi("Incidencias", String((w.incidents || []).length))}
         </div>
@@ -4991,7 +5011,7 @@
     const endEvent = eventByName(work, "fin");
     const startMs = toMs(work.startedAt) || eventMs(beginEvent) || toMs(work.finalSnapshot?.startedAt);
     const endMs = toMs(work.finishedAt) || eventMs(endEvent) || toMs(work.finalSnapshot?.finishedAt);
-    const stopCount = (work.stopLog || []).length || work.stops || 0;
+    const stopCount = (work.stopLog || []).filter(st=>!st.excludedFromStoppedTime&&!/interrupci[oó]n|reapertura/i.test(st.reason||"")).length || work.stops || 0;
     const gpsWarnings = gpsWarningsTextList(work);
     const observations = (work.day && work.day.notes) ? String(work.day.notes).trim() : "";
     const lines = [
@@ -5009,7 +5029,7 @@
       `- Fin: ${timeLabelHMS(endMs)}`,
       `- Tiempo activo: ${fmtTime(reportEffectiveActiveMs(work))}`,
       `- Tiempo parado: ${fmtTime(reportStoppedMs(work))}`,
-      `- Tiempo total/transcurrido: ${fmtTime(reportTotalMs(work))}`,
+      `- Tiempo total transcurrido: ${fmtTime(reportWallMs(work))}`,
       "",
       "RECORRIDO Y TRABAJO",
       `- Distancia: ${((work.distanceM || 0)/1000).toFixed(2).replace(".", ",")} km`,
@@ -5065,9 +5085,11 @@
     const wBox = 640, hBox = 300, pad = 24;
     const dx = maxLng - minLng || 0.000001;
     const dy = maxLat - minLat || 0.000001;
+    const cos=Math.max(.2,Math.cos((minLat+maxLat)/2*Math.PI/180));
+    const scale=Math.min((wBox-pad*2)/(dx*cos),(hBox-pad*2)/dy);
     const project = (p) => {
-      const x = pad + ((Number(p.lng)-minLng)/dx) * (wBox - pad*2);
-      const y = pad + ((maxLat-Number(p.lat))/dy) * (hBox - pad*2);
+      const x = (wBox-dx*cos*scale)/2 + (Number(p.lng)-minLng)*cos*scale;
+      const y = (hBox-dy*scale)/2 + (maxLat-Number(p.lat))*scale;
       return [x,y];
     };
     const projectLine = points => points.map(p=>project(p).map(n=>n.toFixed(1)).join(",")).join(" ");
@@ -5102,7 +5124,7 @@
     const startMs = toMs(work.startedAt) || eventMs(beginEvent) || toMs(work.finalSnapshot?.startedAt);
     const endMs = toMs(work.finishedAt) || eventMs(endEvent) || toMs(work.finalSnapshot?.finishedAt);
     const ws = windStats(work.windReadings || []);
-    const stopCount = (work.stopLog || []).length || work.stops || 0;
+    const stopCount = (work.stopLog || []).filter(st=>!st.excludedFromStoppedTime&&!/interrupci[oó]n|reapertura/i.test(st.reason||"")).length || work.stops || 0;
     const gpsWarnings = gpsWarningsTextList(work);
     const routeSvg = routeSvgForPrint(work);
     const events = (work.events || []).map(ev => `<tr><td>${escapeHtml(ev.timeLabel || timeLabelHMS(eventMs(ev)))}</td><td>${escapeHtml(ev.type || "—")}</td><td>${escapeHtml(ev.label || "—")}</td><td>${escapeHtml(formatMeters(ev.accuracy))}</td><td>${escapeHtml(ev.notes || "")}</td></tr>`).join("");
@@ -5125,7 +5147,7 @@
         ${gpsWarnings.length ? `<div class="warn"><strong>Advertencias GPS:</strong> ${escapeHtml(gpsWarnings.join("; "))}</div>` : ""}
         ${routeWarning ? `<div class="warn"><strong>${escapeHtml(routeWarning)}</strong></div>` : ""}
         <h2>Cabecera</h2><div class="grid">${reportRowsHtml([["Parcela", work.parcel || "—"],["Trabajo", work.type || "—"],["Fecha", dateLabelDMY(reportDateSource(work))],["Estado", workIsCompleted(work) ? "Finalizado" : "Pendiente de terminar"],["Inicio", timeLabelHMS(startMs)],["Fin", timeLabelHMS(endMs)]])}</div>
-        <h2>Tiempos y recorrido</h2><div class="grid">${reportRowsHtml([["Tiempo activo", fmtTime(reportEffectiveActiveMs(work))],["Tiempo parado", fmtTime(reportStoppedMs(work))],["Tiempo total/transcurrido", fmtTime(reportTotalMs(work))],["Distancia", ((work.distanceM || 0)/1000).toFixed(2).replace(".", ",") + " km"],["Recargas", String(work.refills || 0)],["Paradas", String(stopCount)],["Incidencias", String((work.incidents || []).length)],["Velocidad GPS media", avgSpeed === null ? "—" : avgSpeed.toFixed(1).replace(".", ",") + " km/h"]])}</div>
+        <h2>Tiempos y recorrido</h2><div class="grid">${reportRowsHtml([["Tiempo activo", fmtTime(reportEffectiveActiveMs(work))],["Tiempo parado", fmtTime(reportStoppedMs(work))],["Tiempo total transcurrido", fmtTime(reportWallMs(work))],["Distancia", ((work.distanceM || 0)/1000).toFixed(2).replace(".", ",") + " km"],["Recargas", String(work.refills || 0)],["Paradas", String(stopCount)],["Incidencias", String((work.incidents || []).length)],["Velocidad GPS media", avgSpeed === null ? "—" : avgSpeed.toFixed(1).replace(".", ",") + " km/h"]])}</div>
         ${isPruningWork(work)
           ? `<h2>Marcado de poda</h2><div class="grid">${reportRowsHtml([["Registro", pruningSummary(work)],["Operarios",workOperators(work).join(", ") || "—"]])}</div>`
           : `<h2>GPS y ruta</h2><div class="grid">${reportRowsHtml([["Ruta GPS disponible", routeAvailable(work) ? "Sí" : "No"],["Precisión media GPS", averageGpsAccuracyText(work)],["Puntos originales", String((work.pointsOriginal || []).length)],["Ruta depurada", String((work.pointsClean || []).length)]])}</div>`}
@@ -5168,21 +5190,27 @@
     }
   }
 
-  function exportDocumentPdf(w){
+  async function exportDocumentPdf(w){
+    const btn=$("printFinalReportBtn");
+    if(btn?.disabled)return;
     if(!window.PAZO_BAION_PDF){
       toast("El generador de PDF no está disponible. Revisa que pdf-v95.js esté junto a la aplicación.");
       return;
     }
+    const previousLabel=btn?.textContent;if(btn){btn.disabled=true;btn.textContent="Preparando PDF…";}
     try{
       const work = normalizeWorkForReport(w, "pdf");
       const pruning = isPruningWork(work);
+      const mapWork={...work,parcelFeatures:workGeometries(work),routeSections:routeSections(work),pruningZones:pruningZones(work),pruningSegments:pruningSegments(work)};
+      const mapImage=await window.PBGPSReportMap.create(mapWork);
       const blob = window.PAZO_BAION_PDF.createDocument({
-        work:pruning ? {...work,pruningZones:pruningZones(work),pruningSegments:pruningSegments(work)} : work,
+        mapImage,work:mapWork,
         operators:workOperators(work),
         completed:workIsCompleted(work),
         activeMs:reportEffectiveActiveMs(work),
         stoppedMs:reportStoppedMs(work),
-        elapsedMs:reportTotalMs(work),
+        elapsedMs:reportWallMs(work),
+        computedMs:reportTotalMs(work),
         daily:pruning ? pruningReportDays(work).map(day=>({...day,label:formatDayDate(new Date(`${day.date}T12:00:00`))})) : dailyWorkBreakdown(work),
         jornadas:pruning ? [] : workJornadas(work),
         gpsAverage:averageGpsAccuracyText(work),
@@ -5199,7 +5227,7 @@
     }catch(err){
       console.error("Fallo creando PDF",err);
       toast("No se pudo generar el PDF: "+(err.message || "error no especificado"));
-    }
+    }finally{if(btn){btn.disabled=false;btn.textContent=previousLabel;}}
   }
 
   function printReportPdf(w){
@@ -5909,7 +5937,7 @@
       }else{
         updateWakeLock();
         state.lastHeartbeatAt = Date.now();
-        if(state.work){updateLiveStats();if(state.work.interruptionPending && document.querySelector("#screen-work.active"))$("workStateLabel").textContent="GPS interrumpido · confirmar al continuar";}
+        if(state.work){updateLiveStats();if(state.work.interruptionPending && document.querySelector("#screen-work.active"))$("workStateLabel").textContent="Interrupción técnica · confirmar al continuar";}
         startPruningLocation();
       }
     });

@@ -1,7 +1,7 @@
 /* Cache only application files; no caching of imagery, weather or user data. */
-const CACHE='pbgps-app-v9.9.0';
+const CACHE='pbgps-app-v9.9.1';
 const LEAFLET='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-const FILES=['./index.html','./styles.css','./data.js','./pdf-v95.js','./campaign-v97.js','./reliability-v99.js','./app.js','./manifest.json','./app-frame.png','./splash.png'];
+const FILES=['./index.html','./styles.css','./data.js','./pdf-v95.js','./report-map-v991.js','./campaign-v97.js','./reliability-v99.js','./app.js','./manifest.json','./app-frame.png','./splash.png'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(FILES.map(url=>new Request(url,{cache:'reload'})));await cache.add(new Request(LEAFLET,{mode:'cors',integrity:'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',cache:'reload'}));})()));
 // No forced activation while an existing version is still open.
 self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const name of await caches.keys())if(name.startsWith('pbgps-app-')&&name!==CACHE)await caches.delete(name);await self.clients.claim();})()));

@@ -1550,3 +1550,26 @@ input:focus,select:focus,textarea:focus{
 @media(prefers-reduced-motion:reduce){.splash-loader i{animation:none;opacity:.7}}
 
 .storage-warning99{position:fixed;top:max(env(safe-area-inset-top),8px);left:8px;right:8px;z-index:10000;background:#8b2821;color:#fff;padding:10px;border-radius:8px;font-size:13px}.storage-warning99[hidden]{display:none}.storage-warning99 button{margin:5px 0 0;padding:5px 8px;color:#7a2019;background:white;border:0;border-radius:5px} 
+
+/* v9.9.1 provisional: ficha completa desplazable y mapas de informe legibles. */
+#screen-report .report-panel{overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch;}
+#screen-report .report-panel>*{flex-shrink:0!important;}
+#screen-report .report-content{flex:0 0 auto!important;min-height:auto!important;height:auto!important;max-height:none!important;overflow:visible!important;}
+#screen-report .report-content .scroll-box{height:auto!important;max-height:none!important;overflow:visible!important;}
+#screen-report .report-map-shell:not(.is-expanded) .report-map{height:45vh!important;max-height:none!important;min-height:240px!important;}
+#screen-report .report-map-shell:not(.is-expanded) .report-map-expand{position:absolute;top:8px;right:8px;z-index:1100;}
+#screen-report .report-cards-compact{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
+#screen-report .report-cards-compact span{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
+.v991-live-times{display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:0 0 auto;font-size:12px;color:var(--green);}
+.v991-live-times div{background:#fffdf6;border:1px solid var(--border);border-radius:11px;padding:5px 8px;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;}
+.v991-live-times strong{font-size:14px;}
+#screen-work .metric-card small,#screen-work .metric-card strong{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;}
+#screen-work .metric-card .metric-icon{flex-shrink:0;}
+.v984-day-filters{gap:12px;}
+.v984-day-filters input,.v984-day-filters select{box-sizing:border-box;max-width:100%;}
+.v984-day-parcel .print-map-legend{display:flex;flex-wrap:wrap;gap:6px 12px;}
+.v991-ortho{width:100%;height:auto;display:block;border-radius:10px;}
+.v991-day-map small{display:block;font-size:11px;line-height:1.35;margin-top:5px;}
+
+/* Las reglas anteriores de identificadores tienen mayor especificidad; permitir envolver el texto completo. */
+#screen-work .metric-card strong#workStateLabel,#screen-work .metric-card strong#windSpeedValue,#screen-work .metric-card strong#totalTime,#screen-work .metric-card strong#liveAccuracy,#screen-work .metric-card strong#partialTime{white-space:normal!important;text-overflow:clip!important;overflow-wrap:anywhere!important;overflow:visible!important;}
